@@ -312,7 +312,7 @@ static CATALOG: [AppInfo; 7] = [
             tar_gz: exact("Timesaver-linux-x86_64.tar.gz"),
         },
         hint: None,
-        verified: false,
+        verified: true,
     },
     AppInfo {
         id: AppId::Knowlify,
@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn apps_without_releases_are_not_verified() {
         for a in catalog() {
-            let planned = matches!(a.id, AppId::Timesaver | AppId::Knowlify | AppId::SysMon);
+            let planned = matches!(a.id, AppId::Knowlify | AppId::SysMon);
             assert_eq!(a.verified, !planned, "{}", a.name);
         }
     }

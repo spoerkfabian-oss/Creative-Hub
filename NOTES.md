@@ -20,7 +20,7 @@
 - A `build.txt` of something else beside a portable hub is taken for the hub's own: the hub then offers a wrong update or none.
 - After an own update Windows' list of installed programs still shows the version of the last setup.
 - Installing, updating and starting was tried on a real computer only with a `.deb`; Windows and Fedora are open (see ROADMAP).
-- Timesaver, Knowlify and SysMon have no releases. Their facts are the usual pattern (Knowlify's come from its session; SysMon's repository is still empty). Check them against the first release, then set `verified: true`. Timesaver plans an Inno Setup installer, which needs its own `SetupKind`.
+- Knowlify and SysMon have no releases. Their facts are the usual pattern (Knowlify's come from its session). Check them against the first release, then set `verified: true`. SysMon will be for Linux only, and its package name is still open; its card should then say so on Windows.
 - Between the last "is it closed?" check and the setup an app could still be started; the cargo-packager setups then close it.
 
 ## Technical decisions
@@ -28,6 +28,7 @@
 - Tags: `build-<n>`, `v<major>.<minor>[.<patch>][-<prerelease>]`, optionally ending `-build.<n>`. Only a build number is compared; a semver-only release shows its version but offers no update.
 - A fresh Windows install takes the setup file only.
 - Facts of Ungine, Musiton, Ambiton and Soundify were read from their release workflows on 2026-12-23. Ungine's program is `bin/UngineEditor`, its setup needs the administrator; Soundify's `.deb` installs to `/usr/bin`.
+- Timesaver's facts were checked against the files of its first release (`build-4`) on 2026-12-23. Its folder also holds the command line tool `trace-app`; if that runs, it blocks an update too.
 - Setups run without questions: cargo-packager with `/P`, Ungine with `/S` through PowerShell (administrator prompt). `/D=` names the present folder on updates.
 - No checksum (neither GitHub's digest nor a checksum list) = no installation.
 - The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install.
@@ -53,3 +54,4 @@
 - 2026-12-23: Hourly check, question before updating a chosen folder, "Locate…" also for installed apps, package manager per app; the demo can no longer write into a real app's folder.
 - 2026-12-23: Phase 4 built before phase 5 (owner decision): the hub updates itself.
 - 2026-12-23: Phase 5 built (owner decision, with the trials of phases 2 and 4 still open): app icon, setup, portable copy, Linux packages, release workflow.
+- 2026-12-23: Timesaver can be installed and updated.
