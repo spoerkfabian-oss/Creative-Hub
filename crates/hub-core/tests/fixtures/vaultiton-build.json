@@ -1,0 +1,46 @@
+{
+  "url": "https://api.github.com/repos/spoerkfabian-oss/Vaultiton/releases/1",
+  "tag_name": "build-12",
+  "name": "build-12",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-20T10:00:00Z",
+  "body": "Search by tag.",
+  "assets": [
+    {
+      "name": "Vaultiton-setup.exe",
+      "size": 1024,
+      "content_type": "application/octet-stream",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Vaultiton/releases/download/build-12/Vaultiton-setup.exe",
+      "digest": "sha256:e9b6cca79e47657c9e8789351d7dc3b958feca92c410765757387224d921bccd"
+    },
+    {
+      "name": "Vaultiton-portable.zip",
+      "size": 1024,
+      "content_type": "application/octet-stream",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Vaultiton/releases/download/build-12/Vaultiton-portable.zip",
+      "digest": "sha256:d5f8a8753d8574d638cc960e7f6fd43460583e5bbba598abc9359fec6082a537"
+    },
+    {
+      "name": "Vaultiton-linux-amd64.deb",
+      "size": 1024,
+      "content_type": "application/octet-stream",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Vaultiton/releases/download/build-12/Vaultiton-linux-amd64.deb",
+      "digest": "sha256:68b0bf995b4607b859e14ab85862206a86682421fd4b3881edb16c002d1197ab"
+    },
+    {
+      "name": "Vaultiton-linux-x86_64.rpm",
+      "size": 1024,
+      "content_type": "application/octet-stream",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Vaultiton/releases/download/build-12/Vaultiton-linux-x86_64.rpm",
+      "digest": "sha256:5c08c3e69e95f5a8fff9d35fb4d3cea7b34a42d161438b9314e476d91088c159"
+    },
+    {
+      "name": "Vaultiton-linux-x86_64.tar.gz",
+      "size": 1024,
+      "content_type": "application/octet-stream",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Vaultiton/releases/download/build-12/Vaultiton-linux-x86_64.tar.gz",
+      "digest": "sha256:e1e875de4b35dc0241da29e88ee38215115d10e672c41f5c7e013448de9e3f5e"
+    }
+  ]
+}

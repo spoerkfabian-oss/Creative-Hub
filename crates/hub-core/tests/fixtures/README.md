@@ -14,6 +14,7 @@ SHA-256 values of the file *names* (placeholders, not of real files).
 | `ungine-SHA256SUMS.txt` | The checksum list belonging to `ungine-v-tag.json` |
 | `ungine-build.json` | Ungine `v1.3.0-build.57` with digests |
 | `ambiton-build.json` | Ambiton `build-12`, Musiton-style file names |
+| `vaultiton-build.json` | Vaultiton `build-12`, Musiton-style file names |
 | `soundify-build.json` | Soundify `build-7`: only setup and tar.gz, `"body": null` |
 
 Timesaver has no fixture on purpose: the demo answers "no release yet" for it.

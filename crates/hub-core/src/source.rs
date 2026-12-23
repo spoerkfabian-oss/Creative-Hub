@@ -52,7 +52,7 @@ impl MockSource {
     }
 
     /// Stored answers for all apps and the hub itself (from `tests/fixtures/`): Musiton `build-42`, Ungine
-    /// `v1.2.0` (no build number), Ambiton `build-12`, Soundify `build-7`; Timesaver,
+    /// `v1.2.0` (no build number), Ambiton `build-12`, Soundify `build-7`, Vaultiton `build-12`; Timesaver,
     /// Knowlify and SysMon answer "no release yet".
     pub fn demo() -> Self {
         Self::new()
@@ -71,6 +71,10 @@ impl MockSource {
             .with_json(
                 "spoerkfabian-oss/Soundify",
                 include_str!("../tests/fixtures/soundify-build.json"),
+            )
+            .with_json(
+                "spoerkfabian-oss/Vaultiton",
+                include_str!("../tests/fixtures/vaultiton-build.json"),
             )
             .with_json(
                 "spoerkfabian-oss/Creative-Hub",
@@ -110,6 +114,7 @@ mod tests {
         assert_eq!(build_of(&demo, AppId::Ungine), Ok(None));
         assert_eq!(build_of(&demo, AppId::Ambiton), Ok(Some(12)));
         assert_eq!(build_of(&demo, AppId::Soundify), Ok(Some(7)));
+        assert_eq!(build_of(&demo, AppId::Vaultiton), Ok(Some(12)));
         assert_eq!(
             build_of(&demo, AppId::Timesaver),
             Err(FetchError::NoRelease)
