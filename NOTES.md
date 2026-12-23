@@ -19,7 +19,7 @@
 - If the power fails in the instant between moving the old hub away and putting the new one in place, no hub program is left. The old one is in `.creative-hub-update\old` in the hub's folder and can be moved back by hand; a new download works too.
 - A `build.txt` of something else beside a portable hub is taken for the hub's own: the hub then offers a wrong update or none.
 - After an own update Windows' list of installed programs still shows the version of the last setup.
-- Phase 2 is tested with made-up systems only; the trial on real computers is open (see ROADMAP).
+- Installing, updating and starting was tried on a real computer only with a `.deb`; Windows and Fedora are open (see ROADMAP).
 - Timesaver, Knowlify and SysMon have no releases. Their facts are the usual pattern (Knowlify's come from its session; SysMon's repository is still empty). Check them against the first release, then set `verified: true`. Timesaver plans an Inno Setup installer, which needs its own `SetupKind`.
 - Between the last "is it closed?" check and the setup an app could still be started; the cargo-packager setups then close it.
 

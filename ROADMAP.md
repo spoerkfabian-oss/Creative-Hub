@@ -30,7 +30,8 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Windows setup / portable, Linux `pkexec apt-get` / `pkexec dnf`
 - [x] Refuse while the app runs; "Locate…" to choose an install folder by hand (saved)
 - [ ] Tried on Windows: Musiton setup and portable, Ungine with the administrator prompt accepted and declined
-- [ ] Tried on Linux: one `.deb`, one `.rpm`
+- [x] Tried on Linux with a `.deb` (owner's laptop, Musiton, 2026-12-23)
+- [ ] Tried on Fedora with an `.rpm`
 
 ## Phase 3 – Update all
 - [x] One app after the other, progress on each card; one failure does not stop the rest
