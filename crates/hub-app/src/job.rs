@@ -202,6 +202,18 @@ pub fn install(
     progress: &Progress,
 ) -> Result<(), JobError> {
     let before = computer.detect(app);
+    if let Installed::Installed {
+        kind: InstallKind::ChosenFolder,
+        dir,
+        ..
+    } = &before
+    {
+        // The window asks first; this holds if the folder was chosen in between.
+        return Err(JobError::Other(format!(
+            "Nothing was changed: the files in {} may not be replaced yet",
+            dir.display()
+        )));
+    }
     let asset = pick_asset(app, &before, &computer.env, release)
         .filter(|_| app.verified)
         .ok_or_else(|| JobError::Other("There is no download for this system".to_owned()))?;
@@ -241,6 +253,7 @@ fn install_in(
     asset: &Asset,
     work: &Path,
 ) -> Result<(), JobError> {
+    let chosen = chosen_folder(computer, app);
     let sha256 = checksum(system, app, release, asset, work)?;
     let file = work.join(&asset.name);
     system.download(&asset.url, &file, progress)?;
@@ -262,7 +275,13 @@ fn install_in(
     } else {
         let command = match computer.env.platform {
             Platform::Windows => Some(setup(app.setup_kind, &file, dir, &system_root())),
-            Platform::Linux => linux_package(computer.env.package_system, &file),
+            Platform::Linux => {
+                let system = match kind {
+                    Some(InstallKind::LinuxPackage(system)) => system,
+                    _ => computer.env.package_system,
+                };
+                linux_package(system, &file)
+            }
         }
         .ok_or_else(|| JobError::Other("This system has no package manager".to_owned()))?;
         check_closed(system, computer, app, before)?;
@@ -274,7 +293,7 @@ fn install_in(
             return Err(JobError::Other(text));
         }
     }
-    confirm(computer, app, release)
+    confirm(computer, app, release, chosen.as_deref())
 }
 
 /// The Windows folder.
@@ -282,9 +301,24 @@ fn system_root() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from)
 }
 
+/// The folder the user chose for `app`.
+fn chosen_folder(computer: &Computer, app: &AppInfo) -> Option<PathBuf> {
+    let store = computer.store();
+    store.settings().folder(app.id).map(Path::to_path_buf)
+}
+
 /// Checks that the app is now there with the new build, and notes the build if the app itself
-/// does not tell it.
-fn confirm(computer: &Computer, app: &AppInfo, release: &Release) -> Result<(), JobError> {
+/// does not tell it. `chosen`: the folder the user had chosen when the job began.
+fn confirm(
+    computer: &Computer,
+    app: &AppInfo,
+    release: &Release,
+    chosen: Option<&Path>,
+) -> Result<(), JobError> {
+    if chosen_folder(computer, app).as_deref() != chosen {
+        // The user chose another folder meanwhile; what lies there was not updated.
+        return Ok(());
+    }
     let Installed::Installed { dir, build, .. } = computer.detect(app) else {
         return Err(JobError::Other(
             "The installer finished, but the app was not found: choose its folder with Locate…"
@@ -497,6 +531,46 @@ mod tests {
         bench.install(&fake, &release).unwrap();
         assert_eq!(bench.read("Musiton.exe"), "new");
         assert_eq!(bench.read("song.musiton"), "mine");
+        assert_eq!(bench.build(), Some(42));
+    }
+
+    #[test]
+    fn a_chosen_folder_is_replaced_only_with_the_users_word() {
+        let bench = Bench::new();
+        bench.put("Musiton.exe", "own build");
+        let file = zip_of(&[("Musiton.exe", "new")]);
+        let release = release(&file);
+        let fake = Fake {
+            file,
+            ..Fake::default()
+        };
+        let dir = bench.tmp.path().join("local").join("Musiton");
+        let change = |f: &dyn Fn(&mut hub_core::settings::Settings)| {
+            bench.computer.store().change(|s| f(s)).unwrap();
+        };
+        change(&|s| s.set_folder(AppId::Musiton, dir.clone()));
+        let error = bench.install(&fake, &release).unwrap_err();
+        assert!(error.contains("may not be replaced"), "{error}");
+        assert_eq!(bench.read("Musiton.exe"), "own build");
+        change(&|s| s.agree_to_folder(AppId::Musiton, &dir));
+        bench.install(&fake, &release).unwrap();
+        assert_eq!(bench.read("Musiton.exe"), "new");
+    }
+
+    #[test]
+    fn a_folder_chosen_during_the_job_gets_no_record() {
+        let bench = Bench::new();
+        bench.put("Musiton.exe", "own build");
+        let dir = bench.tmp.path().join("local").join("Musiton");
+        let mut store = bench.computer.store();
+        store
+            .change(|s| s.set_folder(AppId::Musiton, dir.clone()))
+            .unwrap();
+        drop(store);
+        let musiton = app(AppId::Musiton).unwrap();
+        confirm(&bench.computer, musiton, &release(b""), None).unwrap();
+        assert_eq!(bench.build(), None);
+        confirm(&bench.computer, musiton, &release(b""), Some(&dir)).unwrap();
         assert_eq!(bench.build(), Some(42));
     }
 

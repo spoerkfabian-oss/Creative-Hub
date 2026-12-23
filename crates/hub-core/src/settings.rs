@@ -1,6 +1,6 @@
 //! What the hub remembers: folders the user chose and builds the hub installed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,8 @@ const VERSION: u64 = 1;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     folders: BTreeMap<&'static str, PathBuf>,
+    /// Apps whose chosen folder the hub may update.
+    agreed: BTreeSet<&'static str>,
     records: BTreeMap<&'static str, Record>,
 }
 
@@ -25,9 +27,26 @@ impl Settings {
         self.folders.get(id.key()).map(PathBuf::as_path)
     }
 
-    /// Remembers the folder the user chose for `id`.
+    /// Remembers the folder the user chose for `id`. Another folder than before has to be
+    /// allowed anew.
     pub fn set_folder(&mut self, id: AppId, folder: PathBuf) {
+        if self.folder(id) != Some(&folder) {
+            self.agreed.remove(id.key());
+        }
         self.folders.insert(id.key(), folder);
+    }
+
+    /// Whether the user allowed the hub to replace the files in the chosen folder of `id`.
+    pub fn folder_agreed(&self, id: AppId) -> bool {
+        self.agreed.contains(id.key())
+    }
+
+    /// The user allows the hub to replace the files in `folder`; does nothing if that is no
+    /// longer the chosen folder of `id`.
+    pub fn agree_to_folder(&mut self, id: AppId, folder: &Path) {
+        if self.folder(id) == Some(folder) {
+            self.agreed.insert(id.key());
+        }
     }
 
     /// The build the hub installed of `id`.
@@ -56,6 +75,9 @@ impl Settings {
             let app = &value["apps"][id.key()];
             if let Some(folder) = app["folder"].as_str() {
                 settings.set_folder(id, PathBuf::from(folder));
+                if app["folder_agreed"] == true {
+                    settings.agree_to_folder(id, Path::new(folder));
+                }
             }
             let number = |key: &str| app["installed"][key].as_u64();
             if let (Some(build), Some(size), Some(modified)) =
@@ -75,6 +97,9 @@ impl Settings {
             let mut app = serde_json::Map::new();
             if let Some(folder) = self.folder(id) {
                 app.insert("folder".to_owned(), json!(folder.to_str()?));
+                if self.folder_agreed(id) {
+                    app.insert("folder_agreed".to_owned(), json!(true));
+                }
             }
             if let Some(r) = self.record(id) {
                 let installed = json!({
@@ -209,6 +234,22 @@ mod tests {
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();
         assert_eq!(Store::load(file).settings().record(AppId::Musiton), None);
+    }
+
+    #[test]
+    fn the_users_word_counts_for_one_folder() {
+        let (id, a, b) = (AppId::Musiton, Path::new("/a"), Path::new("/b"));
+        let mut settings = Settings::default();
+        settings.set_folder(id, a.to_path_buf());
+        settings.agree_to_folder(id, b);
+        assert!(!settings.folder_agreed(id));
+        settings.agree_to_folder(id, a);
+        settings.set_folder(id, a.to_path_buf());
+        let again = Settings::parse(&settings.to_text().unwrap()).unwrap();
+        assert!(again.folder_agreed(id));
+        assert_eq!(again, settings);
+        settings.set_folder(id, b.to_path_buf());
+        assert!(!settings.folder_agreed(id));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! Drawing the app cards. Pure: returns what the user asked for, changes nothing.
 
+use std::path::Path;
+
 use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::{Env, InstallKind, Installed};
 use hub_core::release::{Asset, Release};
@@ -19,6 +21,10 @@ pub enum Action {
     Install(AppId),
     /// Update the app.
     Update(AppId),
+    /// Update the app and allow the hub to replace the files in its chosen folder.
+    ConfirmUpdate(AppId),
+    /// Do not update the app in its chosen folder now.
+    Decline(AppId),
     /// Stop the download of the app, or take it out of the waiting updates.
     Cancel(AppId),
     /// Choose by hand the folder the app is installed in.
@@ -40,6 +46,8 @@ pub struct AppCard {
     pub latest: Option<Result<Release, FetchError>>,
     /// What went wrong last (or "Cancelled").
     pub message: Option<String>,
+    /// The card asks whether the files in the chosen folder may be replaced.
+    pub asking: bool,
 }
 
 /// The running install or update; there is at most one.
@@ -63,6 +71,7 @@ impl AppCard {
             installed: None,
             latest: None,
             message: None,
+            asking: false,
         }
     }
 
@@ -102,6 +111,27 @@ impl AppCard {
     pub fn can_update(&self, env: &Env) -> bool {
         self.wants_update() && self.fitting_asset(env).is_some()
     }
+
+    /// The chosen folder whose files the hub may replace only after asking (`None` = no need
+    /// to ask).
+    pub fn folder_to_ask_for(&self) -> Option<&Path> {
+        match &self.installed {
+            Some(Installed::Installed {
+                kind: InstallKind::ChosenFolder,
+                dir,
+                ..
+            }) => Some(dir),
+            _ => None,
+        }
+    }
+
+    /// Whether "Update all" updates this app: only to a build that is surely newer, and never
+    /// where the user has to be asked first.
+    pub fn in_update_all(&self, env: &Env) -> bool {
+        self.status() == Some(Status::UpdateAvailable)
+            && self.can_update(env)
+            && self.folder_to_ask_for().is_none()
+    }
 }
 
 /// What is being installed, and what comes after it.
@@ -119,7 +149,7 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
     ui.horizontal(|ui| {
         ui.heading("Creative Hub");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if cards.iter().any(|c| c.can_update(env))
+            if cards.iter().any(|c| c.in_update_all(env))
                 && ui
                     .add_enabled(jobs.running.is_none(), egui::Button::new("Update all"))
                     .clicked()
@@ -168,6 +198,17 @@ fn card_ui(
                 ui.label(status_text(status));
             }
         });
+        let free = jobs.running.is_none_or(|job| job.id != id) && !jobs.waiting.contains(&id);
+        let asking = card.asking && free && card.can_update(env);
+        if let (true, Some(dir)) = (asking, card.folder_to_ask_for()) {
+            ui.label(format!(
+                "You chose this folder yourself: {}. The update replaces the program files in \
+                 it. Do not update a program you built yourself.",
+                dir.display()
+            ));
+            ui.horizontal(|ui| question_ui(ui, id, jobs.running.is_some(), actions));
+            return;
+        }
         ui.horizontal(|ui| match jobs.running {
             Some(job) if job.id == id => job_ui(ui, job, actions),
             _ if jobs.waiting.contains(&id) => {
@@ -187,6 +228,20 @@ fn card_ui(
             ui.colored_label(ui.visuals().warn_fg_color, message);
         }
     });
+}
+
+/// The answers to whether the files in the chosen folder may be replaced; `busy`: another app
+/// is being installed.
+fn question_ui(ui: &mut egui::Ui, id: AppId, busy: bool, actions: &mut Vec<Action>) {
+    if ui
+        .add_enabled(!busy, egui::Button::new("Replace the files"))
+        .clicked()
+    {
+        actions.push(Action::ConfirmUpdate(id));
+    }
+    if ui.button("Do not update").clicked() {
+        actions.push(Action::Decline(id));
+    }
 }
 
 /// The progress of this card's install or update.
@@ -241,6 +296,7 @@ fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions:
             if ui.button("Open folder").clicked() {
                 actions.push(Action::OpenFolder(id));
             }
+            locate_button(ui, id, busy, actions);
         }
         Some(Installed::NotInstalled) => {
             if card.fitting_asset(env).is_some() {
@@ -248,11 +304,19 @@ fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions:
             } else if card.release().is_some() {
                 ui.weak("No download for this system");
             }
-            if ui.button("Locate…").clicked() {
-                actions.push(Action::Locate(id));
-            }
+            locate_button(ui, id, busy, actions);
         }
         None => {}
+    }
+}
+
+/// The button to choose the install folder by hand; `busy`: an app is being installed.
+fn locate_button(ui: &mut egui::Ui, id: AppId, busy: bool, actions: &mut Vec<Action>) {
+    if ui
+        .add_enabled(!busy, egui::Button::new("Locate…"))
+        .clicked()
+    {
+        actions.push(Action::Locate(id));
     }
 }
 
@@ -385,6 +449,7 @@ pub(crate) mod tests {
             installed,
             latest,
             message: None,
+            asking: false,
         }
     }
 
@@ -454,6 +519,40 @@ pub(crate) mod tests {
         let harness = run(cards, None);
         harness.get_by_label("Installed (build unknown)");
         harness.get_by_label("Update");
+        // It may be the newest already, so "Update all" leaves it alone.
+        assert!(harness.query_by_label("Update all").is_none());
+    }
+
+    #[test]
+    fn a_chosen_folder_is_asked_for_first() {
+        let chosen = Installed::Installed {
+            dir: PathBuf::from("Tools"),
+            build: Some(41),
+            kind: InstallKind::ChosenFolder,
+        };
+        let mut card = card(Some(chosen), Some(Ok(release(Some(42), None))));
+        let harness = run(vec![card.clone()], Some("Update"));
+        assert_eq!(harness.state(), &vec![Action::Update(AppId::Musiton)]);
+        harness.get_by_label("Locate…");
+        assert!(harness.query_by_label("Update all").is_none());
+
+        card.asking = true;
+        for (label, action) in [
+            ("Replace the files", Action::ConfirmUpdate(AppId::Musiton)),
+            ("Do not update", Action::Decline(AppId::Musiton)),
+        ] {
+            let harness = run(vec![card.clone()], Some(label));
+            assert_eq!(harness.state(), &vec![action]);
+        }
+        // Without a release there is nothing to answer.
+        let mut gone = card.clone();
+        gone.latest = Some(Err(FetchError::NoRelease));
+        let harness = run(vec![gone], None);
+        assert!(harness.query_by_label("Replace the files").is_none());
+        // Not while another app is being installed.
+        let other = job(AppId::Ungine, Stage::Downloading);
+        let harness = run_with_jobs(vec![card], other, &[], Some("Replace the files"));
+        assert!(harness.state().is_empty());
     }
 
     #[test]
@@ -604,7 +703,7 @@ pub(crate) mod tests {
             Some(portable(Some(41))),
             Some(Ok(release(Some(42), None))),
         )];
-        for label in ["Update", "Update all", "Refresh"] {
+        for label in ["Update", "Update all", "Refresh", "Locate…"] {
             let other = job(AppId::Ungine, Stage::Downloading);
             let harness = run_with_jobs(cards.clone(), other, &[], Some(label));
             assert!(harness.state().is_empty(), "{label}");

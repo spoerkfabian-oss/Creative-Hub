@@ -64,15 +64,15 @@ fn demo_services() -> anyhow::Result<Services> {
         installer: Arc::new(DemoInstaller {
             pause: Duration::from_millis(50),
         }),
-        pick_folder: folder_dialog(),
+        pick_folder: Arc::new(move |app| Some(hub_app::demo::chosen_folder(&root, app))),
     })
 }
 
 /// The system's window for choosing a folder.
 fn folder_dialog() -> FolderPicker {
-    Arc::new(|| {
+    Arc::new(|app| {
         rfd::FileDialog::new()
-            .set_title("Where is the app installed?")
+            .set_title(format!("Where is {} installed?", app.name))
             .pick_folder()
     })
 }

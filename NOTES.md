@@ -5,6 +5,7 @@
 - 2026-12-23: Licence MIT OR Apache-2.0 (like Musiton).
 - 2026-12-23: Knowlify and SysMon join as sixth and seventh app.
 - 2026-12-23: Phase 3 starts before the trial of phase 2 on real computers.
+- 2026-12-23: The hub asks before it first updates a Windows folder chosen by hand; it looks for new builds by itself; "Update all" leaves out unknown builds.
 
 ## Contracts with the app projects
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
@@ -27,7 +28,8 @@
 - Settings: `%APPDATA%\CreativeHub\settings.json`, `~/.config/creative-hub/settings.json`, format version 1. A damaged file is kept as `settings.bad`; a file of a newer version is never overwritten.
 - Exception to "temporary files live in `%TEMP%`": checked files of a portable update are staged inside the install folder, because renaming works only on one drive.
 - CI: this repository uses SHA-256 commits; `actions/checkout@v5` needs `GIT_DEFAULT_HASH: sha256` for that.
-- Installs found outside the package folder on Linux, or by hand, are "Unmanaged": shown, never updated by the hub.
+- Installs on Linux that no package manager lists are "Unmanaged": shown, never updated by the hub. On Windows a portable folder chosen by hand is updated only after the user agreed (`folder_agreed` in the settings).
+- The hourly check runs on egui's clock, so a minimized window may ask only when it is shown again.
 - `build.txt` may start with a UTF-8 BOM (Notepad, PowerShell 5).
 
 ## History
@@ -35,3 +37,4 @@
 - 2026-12-23: phase 1 (coder-a: hub-core; coder-b: hub-app; cross-reviewed): cards, local status, release query, `--demo`, `--screenshot`. 45 + 20 tests.
 - 2026-12-23: CI repaired (it had never got past the checkout). Phase 2 built: install, update, start, "Locate…", cancel, settings.
 - 2026-12-23: Phase 3 built: "Update all" with waiting apps, cancel per app, a summary at the end.
+- 2026-12-23: Hourly check, question before updating a chosen folder, "Locate…" also for installed apps, package manager per app; the demo can no longer write into a real app's folder.

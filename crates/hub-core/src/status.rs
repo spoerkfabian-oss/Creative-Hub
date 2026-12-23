@@ -48,7 +48,7 @@ pub fn pick_asset<'r>(
     release: &'r Release,
 ) -> Option<&'r Asset> {
     let assets = &app.assets;
-    let linux_package = || match env.package_system {
+    let linux_package = |system| match system {
         PackageSystem::Deb => assets.deb,
         PackageSystem::Rpm => assets.rpm,
         PackageSystem::None => None,
@@ -56,12 +56,12 @@ pub fn pick_asset<'r>(
     let pattern = match installed {
         Installed::NotInstalled => match env.platform {
             Platform::Windows => assets.setup,
-            Platform::Linux => linux_package(),
+            Platform::Linux => linux_package(env.package_system),
         },
         Installed::Installed { kind, .. } => match kind {
             InstallKind::Setup => assets.setup,
-            InstallKind::Portable => assets.portable,
-            InstallKind::LinuxPackage => linux_package(),
+            InstallKind::Portable | InstallKind::ChosenFolder => assets.portable,
+            InstallKind::LinuxPackage(system) => linux_package(*system),
             InstallKind::Unmanaged => None,
         },
     }?;
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(picked(m, &fresh, &none, &r), None);
         let setup = installed(Some(1), InstallKind::Setup);
         let portable = installed(Some(1), InstallKind::Portable);
-        let package = installed(Some(1), InstallKind::LinuxPackage);
+        let package = |system| installed(Some(1), InstallKind::LinuxPackage(system));
         let unmanaged = installed(Some(1), InstallKind::Unmanaged);
         assert_eq!(
             picked(m, &setup, &win, &r).as_deref(),
@@ -170,11 +170,11 @@ mod tests {
             Some("Musiton-portable.zip")
         );
         assert_eq!(
-            picked(m, &package, &deb, &r).as_deref(),
+            picked(m, &package(PackageSystem::Deb), &rpm, &r).as_deref(),
             Some("Musiton-linux-amd64.deb")
         );
         assert_eq!(
-            picked(m, &package, &rpm, &r).as_deref(),
+            picked(m, &package(PackageSystem::Rpm), &deb, &r).as_deref(),
             Some("Musiton-linux-x86_64.rpm")
         );
         assert_eq!(picked(m, &unmanaged, &deb, &r), None);

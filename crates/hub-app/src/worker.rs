@@ -25,8 +25,8 @@ pub enum Msg {
     Problem(AppId, String),
 }
 
-/// Asks the user for a folder (`None` = cancelled).
-pub type FolderPicker = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+/// Asks the user for the folder of an app (`None` = cancelled).
+pub type FolderPicker = Arc<dyn Fn(&AppInfo) -> Option<PathBuf> + Send + Sync>;
 
 /// Where results go.
 #[derive(Debug, Clone)]
@@ -60,16 +60,32 @@ pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: R
     });
 }
 
-/// Installs or updates `app`.
+/// Asks only for the newest releases, while the cards stay as they are.
+pub fn check_releases(source: Arc<dyn ReleaseSource>, reply: Reply) {
+    for app in catalog() {
+        let (source, reply) = (source.clone(), reply.clone());
+        std::thread::spawn(move || {
+            reply.send(Msg::Latest(app.id, source.latest(app.repo)));
+        });
+    }
+}
+
+/// Installs or updates `app`. `agreed`: the chosen folder whose files the user has just allowed
+/// the hub to replace.
 pub fn install(
     installer: Arc<dyn Installer>,
     computer: Arc<Computer>,
     app: &'static AppInfo,
     release: Release,
     progress: Arc<Progress>,
+    agreed: Option<PathBuf>,
     reply: Reply,
 ) {
     std::thread::spawn(move || {
+        if let Some(dir) = agreed {
+            // Not saved means only that the user is asked again next time.
+            let _ = computer.store().change(|s| s.agree_to_folder(app.id, &dir));
+        }
         let result = installer.install(&computer, app, &release, &progress);
         reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::JobDone(app.id, result));
@@ -91,7 +107,7 @@ pub fn start(installer: Arc<dyn Installer>, id: AppId, program: PathBuf, reply: 
 /// Lets the user choose the folder `app` is installed in, and remembers it.
 pub fn locate(pick: FolderPicker, computer: Arc<Computer>, app: &'static AppInfo, reply: Reply) {
     std::thread::spawn(move || {
-        let Some(picked) = pick() else {
+        let Some(picked) = pick(app) else {
             return;
         };
         let program = app.program(computer.env.platform);
@@ -100,6 +116,8 @@ pub fn locate(pick: FolderPicker, computer: Arc<Computer>, app: &'static AppInfo
             reply.send(Msg::Problem(app.id, text));
             return;
         };
+        // The folder chosen before is not looked at any more: finish what is left there.
+        computer.recover();
         let saved = computer.store().change(|s| s.set_folder(app.id, dir));
         reply.send(Msg::Local(app.id, computer.detect(app)));
         if let Err(e) = saved {
@@ -181,6 +199,14 @@ mod tests {
     }
 
     #[test]
+    fn a_release_check_leaves_the_local_status_alone() {
+        let source = Arc::new(Recorder::default());
+        let msgs = messages(|reply| check_releases(source, reply));
+        assert_eq!(msgs.len(), catalog().len());
+        assert!(msgs.iter().all(|m| matches!(m, Msg::Latest(_, Ok(_)))));
+    }
+
+    #[test]
     fn a_located_folder_is_remembered() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("My Ungine");
@@ -190,7 +216,7 @@ mod tests {
         // The install folder itself, or the program's folder inside it.
         for picked in [root.clone(), root.join("bin")] {
             let computer = computer(tmp.path());
-            let pick: FolderPicker = Arc::new(move || Some(picked.clone()));
+            let pick: FolderPicker = Arc::new(move |_| Some(picked.clone()));
             let msgs = messages(|reply| locate(pick, computer.clone(), ungine, reply));
             assert!(matches!(
                 &msgs[..],
@@ -206,11 +232,11 @@ mod tests {
         let ungine = app(AppId::Ungine).unwrap();
         let computer = computer(tmp.path());
         let empty = tmp.path().to_path_buf();
-        let pick: FolderPicker = Arc::new(move || Some(empty.clone()));
+        let pick: FolderPicker = Arc::new(move |_| Some(empty.clone()));
         let msgs = messages(|reply| locate(pick, computer.clone(), ungine, reply));
         assert!(matches!(&msgs[..], [Msg::Problem(AppId::Ungine, _)]));
         assert_eq!(computer.store().settings().folder(AppId::Ungine), None);
-        let cancelled: FolderPicker = Arc::new(|| None);
+        let cancelled: FolderPicker = Arc::new(|_| None);
         assert!(messages(|reply| locate(cancelled, computer, ungine, reply)).is_empty());
     }
 }

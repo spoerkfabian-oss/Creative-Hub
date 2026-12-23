@@ -1,22 +1,27 @@
 //! The hub window: holds the cards, takes in background results and executes actions.
 
+use std::path::Path;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use hub_core::catalog::{catalog, AppId, Platform};
 use hub_core::install::Installed;
-use hub_core::source::ReleaseSource;
+use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, Progress, Stage};
 use crate::view::{hub_ui, Action, AppCard, JobView, Jobs};
-use crate::worker::{install, locate, refresh, start, FolderPicker, Msg, Reply};
+use crate::worker::{check_releases, install, locate, refresh, start, FolderPicker, Msg, Reply};
 
 /// Shown when the window is closed while files are being replaced.
 const NOT_NOW: &str = "Creative Hub can be closed as soon as the installation is finished";
 
 /// How often the progress bar moves.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How often the open window asks for new releases by itself, in seconds. GitHub allows 60
+/// requests per hour; one check needs one per app.
+const CHECK_INTERVAL: f64 = 3600.0;
 
 /// Frames to wait for all checks before a screenshot is taken anyway.
 const SCREENSHOT_MAX_FRAMES: u32 = 600;
@@ -46,6 +51,8 @@ pub struct HubApp {
     job: Option<(AppId, Arc<Progress>)>,
     batch: Option<Batch>,
     notice: Option<String>,
+    /// When to ask for new releases again, on egui's clock.
+    next_check: f64,
     screenshot: Option<Screenshot>,
 }
 
@@ -99,6 +106,7 @@ impl HubApp {
             job: None,
             batch: None,
             notice: None,
+            next_check: CHECK_INTERVAL,
             screenshot: None,
         }
     }
@@ -131,7 +139,14 @@ impl HubApp {
                 continue;
             };
             match msg {
-                Msg::Local(_, installed) => card.installed = Some(installed),
+                Msg::Local(_, installed) => {
+                    // A question on the card was about the folder found before.
+                    card.asking &= card.installed.as_ref() == Some(&installed);
+                    card.installed = Some(installed);
+                }
+                // The hourly check got no usable answer: what is known already still holds.
+                Msg::Latest(_, Err(e))
+                    if e != FetchError::NoRelease && matches!(card.latest, Some(Ok(_))) => {}
                 Msg::Latest(_, latest) => card.latest = Some(latest),
                 Msg::JobDone(_, result) => {
                     let updated = result.is_ok();
@@ -170,6 +185,10 @@ impl HubApp {
             if self.job.is_some() {
                 return;
             }
+            // Its release is gone since the last check; the card says so.
+            if let Some(batch) = &mut self.batch {
+                batch.failed += 1;
+            }
         }
     }
 
@@ -182,7 +201,7 @@ impl HubApp {
         let waiting: Vec<AppId> = self
             .cards
             .iter()
-            .filter(|c| c.can_update(env))
+            .filter(|c| c.in_update_all(env))
             .map(|c| c.info.id)
             .collect();
         if waiting.is_empty() {
@@ -212,9 +231,21 @@ impl HubApp {
     pub fn execute(&mut self, action: Action) {
         match action {
             Action::Refresh => self.refresh(),
-            Action::Install(id) | Action::Update(id) => self.start_job(id),
+            Action::Install(id) => self.start_job(id),
+            Action::Update(id) => match self.card(id) {
+                Some(card) if card.folder_to_ask_for().is_some() => card.asking = true,
+                _ => self.start_job(id),
+            },
+            Action::ConfirmUpdate(id) => self.start_job(id),
+            Action::Decline(id) => {
+                if let Some(card) = self.card(id) {
+                    card.asking = false;
+                }
+            }
             Action::Cancel(id) => self.cancel(id),
             Action::Start(id) => self.start_app(id),
+            // A job must find the app where it was when it began.
+            Action::Locate(_) if self.job.is_some() => {}
             Action::Locate(id) => {
                 let (services, reply) = (self.services.clone(), self.reply.clone());
                 if let Some(card) = self.card(id) {
@@ -236,6 +267,7 @@ impl HubApp {
             card.installed = None;
             card.latest = None;
             card.message = None;
+            card.asking = false;
         }
         self.notice = None;
         refresh(
@@ -245,7 +277,16 @@ impl HubApp {
         );
     }
 
-    /// Installs or updates `id` in the background, unless a job runs already.
+    /// Asks for new releases if the last time is long ago; `now` is egui's clock.
+    fn check_hourly(&mut self, now: f64) {
+        if now >= self.next_check {
+            self.next_check = now + CHECK_INTERVAL;
+            check_releases(self.services.source.clone(), self.reply.clone());
+        }
+    }
+
+    /// Installs or updates `id` in the background, unless a job runs already. A folder the user
+    /// had to be asked for counts as allowed only if the card asked.
     fn start_job(&mut self, id: AppId) {
         if self.job.is_some() {
             return;
@@ -258,11 +299,14 @@ impl HubApp {
             return;
         };
         card.message = None;
+        let asked = std::mem::take(&mut card.asking);
+        let agreed = card.folder_to_ask_for().filter(|_| asked);
+        let agreed = agreed.map(Path::to_path_buf);
         let info = card.info;
         let progress = Arc::new(Progress::default());
         self.job = Some((id, progress.clone()));
         let (installer, computer) = (services.installer, services.computer);
-        install(installer, computer, info, release, progress, reply);
+        install(installer, computer, info, release, progress, agreed, reply);
     }
 
     /// Starts the installed app `id`.
@@ -364,6 +408,9 @@ impl eframe::App for HubApp {
         self.drain();
         let ctx = ui.ctx().clone();
         self.guard_close(&ctx);
+        let now = ctx.input(|i| i.time);
+        self.check_hourly(now);
+        ctx.request_repaint_after(Duration::from_secs_f64(self.next_check - now));
         if self.job.is_some() {
             ctx.request_repaint_after(PROGRESS_INTERVAL);
         }
@@ -390,11 +437,9 @@ impl eframe::App for HubApp {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use hub_core::catalog::AppInfo;
+    use hub_core::install::InstallKind;
     use hub_core::release::Release;
-    use hub_core::source::FetchError;
 
     use super::*;
     use crate::job::JobError;
@@ -433,7 +478,7 @@ mod tests {
             source: Arc::new(Nothing),
             computer: Arc::new(Computer::new(env(), None, settings)),
             installer: Arc::new(Nothing),
-            pick_folder: Arc::new(|| None),
+            pick_folder: Arc::new(|_| None),
         };
         let mut app = HubApp::new(services, egui::Context::default());
         app.cards = vec![AppCard {
@@ -441,6 +486,7 @@ mod tests {
             installed: Some(portable(Some(41))),
             latest: Some(Ok(release(Some(42), None))),
             message: Some("old".to_owned()),
+            asking: false,
         }];
         // The results of the first check are not wanted here.
         let (tx, rx) = mpsc::channel();
@@ -498,6 +544,80 @@ mod tests {
         take_next(&mut app);
         let message = app.cards[0].message.as_deref();
         assert_eq!(message, Some("The app could not be started: no"));
+    }
+
+    #[test]
+    fn a_chosen_folder_is_updated_only_after_the_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        let dir = tmp.path().join("own");
+        let chosen = Installed::Installed {
+            dir: dir.clone(),
+            build: Some(41),
+            kind: InstallKind::ChosenFolder,
+        };
+        app.cards[0].installed = Some(chosen);
+        let computer = app.services.computer.clone();
+        computer.store().change(|s| s.set_folder(id, dir)).unwrap();
+
+        app.execute(Action::UpdateAll);
+        app.execute(Action::Update(id));
+        assert!(app.job.is_none() && app.cards[0].asking);
+        app.execute(Action::Decline(id));
+        assert!(!app.cards[0].asking);
+
+        app.execute(Action::Update(id));
+        app.execute(Action::ConfirmUpdate(id));
+        assert!(!app.cards[0].asking);
+        while app.job.is_some() {
+            take_next(&mut app);
+        }
+        assert!(computer.store().settings().folder_agreed(id));
+    }
+
+    #[test]
+    fn another_folder_takes_the_question_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.cards[0].asking = true;
+        for (installed, asking) in [(portable(Some(41)), true), (portable(Some(40)), false)] {
+            let msg = Msg::Local(AppId::Musiton, installed);
+            app.reply.tx.send(msg).unwrap();
+            app.drain();
+            assert_eq!(app.cards[0].asking, asking);
+        }
+    }
+
+    #[test]
+    fn new_releases_are_asked_for_every_hour() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.check_hourly(CHECK_INTERVAL - 1.0);
+        assert_eq!(app.next_check, CHECK_INTERVAL);
+        app.check_hourly(CHECK_INTERVAL + 5.0);
+        assert_eq!(app.next_check, 2.0 * CHECK_INTERVAL + 5.0);
+        // The card stays as it is until the answer arrives.
+        assert!(app.cards[0].installed.is_some() && app.cards[0].latest.is_some());
+        while app.cards[0].latest != Some(Err(FetchError::NoRelease)) {
+            take_next(&mut app);
+        }
+    }
+
+    #[test]
+    fn a_check_without_connection_keeps_the_known_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let known = app.cards[0].latest.clone();
+        for error in [
+            FetchError::RateLimited,
+            FetchError::Offline("dns".to_owned()),
+        ] {
+            let msg = Msg::Latest(AppId::Musiton, Err(error));
+            app.reply.tx.send(msg).unwrap();
+            app.drain();
+            assert_eq!(app.cards[0].latest, known);
+        }
     }
 
     /// Three apps with an update, and one that is up to date.
@@ -560,6 +680,19 @@ mod tests {
     }
 
     #[test]
+    fn a_release_that_vanished_counts_as_not_updated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_updates(&tmp);
+        app.execute(Action::UpdateAll);
+        app.cards[1].latest = Some(Err(FetchError::NoRelease));
+        end_job(&mut app, Ok(()));
+        assert_eq!(order(&app), (Some(AppId::Ambiton), &[][..]));
+        end_job(&mut app, Ok(()));
+        let notice = app.notice.as_deref();
+        assert_eq!(notice, Some("2 apps updated, 1 not (see the cards)"));
+    }
+
+    #[test]
     fn a_waiting_update_can_be_taken_out() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app_with_updates(&tmp);
@@ -585,6 +718,7 @@ mod tests {
     fn results_land_on_their_card() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
+        app.cards[0].latest = None;
         for msg in [
             Msg::Local(AppId::Musiton, Installed::NotInstalled),
             Msg::Latest(AppId::Musiton, Err(FetchError::RateLimited)),

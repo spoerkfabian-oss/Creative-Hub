@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hub_core::catalog::{catalog, AppInfo, Platform};
-use hub_core::install::{candidate_dirs, detect, package_version, Env, Installed, Known};
+use hub_core::install::{candidate_dirs, detect, installed_package, Env, Installed, Known};
 use hub_core::package::{make_private_dir, work_dir, PackageError};
 use hub_core::settings::{default_file, Store};
 use hub_core::swap::recover;
@@ -46,19 +46,13 @@ impl Computer {
             let store = self.store();
             Known {
                 folder: store.settings().folder(app.id).map(Path::to_path_buf),
+                folder_agreed: store.settings().folder_agreed(app.id),
                 record: store.settings().record(app.id),
-                package_version: None,
+                package: None,
             }
         };
-        let package_version = package_version(self.env.package_system, app.linux_package);
-        detect(
-            app,
-            &self.env,
-            &Known {
-                package_version,
-                ..known
-            },
-        )
+        let package = installed_package(self.env.package_system, app.linux_package);
+        detect(app, &self.env, &Known { package, ..known })
     }
 
     /// The private folder for downloads, locked for this hub: `Ok(None)` while another hub

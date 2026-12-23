@@ -43,6 +43,13 @@ impl Installer for DemoInstaller {
             Installed::NotInstalled => candidate_dirs(app, &computer.env, None).pop(),
         };
         if let Some(dir) = dir {
+            // Whatever the settings say: the demo must not touch a real app.
+            let own = [&computer.env.local_app_data, &computer.env.program_files];
+            if !own.into_iter().flatten().any(|base| dir.starts_with(base)) {
+                return Err(JobError::Other(
+                    "The demo changes only its own made-up apps".to_owned(),
+                ));
+            }
             install(&dir, app.exe_windows).map_err(PackageError::Io)?;
             if let Some(build) = release.version.build {
                 std::fs::write(dir.join("build.txt"), format!("{build}\n"))
@@ -55,6 +62,13 @@ impl Installer for DemoInstaller {
     fn start(&self, _program: &Path) -> io::Result<()> {
         Err(io::Error::other("this is only the demo"))
     }
+}
+
+/// The folder "Locate…" gives for `app` in the demo: an old portable copy. The user is not
+/// asked for a folder, so the demo never meets a real app.
+pub fn chosen_folder(root: &Path, app: &AppInfo) -> PathBuf {
+    let chosen = root.join("LocalAppData").join("Chosen by hand");
+    chosen.join(app.name)
 }
 
 /// Builds the fake install folders under `root` (removing earlier ones) and returns the
@@ -86,6 +100,11 @@ pub fn prepare(root: &Path) -> io::Result<Env> {
         if app.assets.portable.is_none() {
             std::fs::write(base.join("uninstall.exe"), b"")?;
         }
+    }
+    for app in catalog() {
+        let chosen = chosen_folder(root, app);
+        install(&chosen, app.exe_windows)?;
+        std::fs::write(chosen.join("build.txt"), "1\n")?;
     }
     Ok(Env {
         platform: Platform::Windows,
@@ -135,6 +154,31 @@ mod tests {
             .is_file());
         // Running it twice starts from a clean tree.
         assert_eq!(prepare(&demo).unwrap(), env);
+    }
+
+    #[test]
+    fn the_demo_never_touches_a_real_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("Ambiton.exe"), "mine").unwrap();
+        let env = prepare(&tmp.path().join("demo")).unwrap();
+        let computer = Computer::new(env, None, tmp.path().join("settings.json"));
+        let ambiton = hub_core::catalog::app(hub_core::catalog::AppId::Ambiton).unwrap();
+        let chosen = real.clone();
+        computer
+            .store()
+            .change(|s| s.set_folder(ambiton.id, chosen))
+            .unwrap();
+        let release = crate::view::tests::release(Some(12), None);
+        let demo = DemoInstaller {
+            pause: Duration::ZERO,
+        };
+        assert!(demo
+            .install(&computer, ambiton, &release, &Progress::default())
+            .is_err());
+        let program = std::fs::read_to_string(real.join("Ambiton.exe")).unwrap();
+        assert_eq!(program, "mine");
     }
 
     #[test]

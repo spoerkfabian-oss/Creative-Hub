@@ -6,11 +6,14 @@ A tiny, fast launcher for the Creative suite: **Ungine** (game engine), **Musito
 
 It shows one card per app with the installed build and the newest build on GitHub, and buttons
 to start, install, update and open the app's folder. Each card says whether the app is up to
-date or an update is available. An app installed somewhere else is found with "Locate…".
+date or an update is available. An app installed somewhere else is found with "Locate…";
+before the hub first replaces files in a Windows folder chosen that way, it asks. While the window
+is open, the hub looks for new builds every hour.
 
 Every download is checked against its SHA-256 before it is used, and an app that is running is
 never replaced. Timesaver, Knowlify and SysMon have no releases yet, so the hub does not install
-them yet. "Update all" updates one app after the other; if one fails, the others go on. What is
+them yet. "Update all" updates one app after the other; if one fails, the others go on. It leaves out
+apps whose installed build is unknown and folders the hub has to ask about first. What is
 planned: [ROADMAP.md](ROADMAP.md).
 
 ## Build
