@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 | Setup and CI | done |
 | 1 | Cards, local status, release query | done |
-| 2 | Start, install, update (one app) | open |
+| 2 | Start, install, update (one app) | built, trial on real computers open |
 | 3 | Update all | open |
 | 4 | Hub self-updater | open |
 | 5 | Installer workflows | open |
@@ -25,9 +25,11 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] Headless UI tests check the buttons and their actions; `--demo` and `--screenshot` work
 
 ## Phase 2 – Start, install, update (one app)
-- [ ] Download into a private temp folder (`%TEMP%`, `~/.cache/creative-hub-update` mode 700), SHA-256 check
-- [ ] Windows setup / portable, Linux `pkexec apt-get` / `pkexec dnf`
-- [ ] Refuse while the app runs; "Locate…" to choose an install folder by hand (saved)
+- [x] Download into a private temp folder (`%TEMP%`, `~/.cache/creative-hub-update` mode 700), SHA-256 check
+- [x] Windows setup / portable, Linux `pkexec apt-get` / `pkexec dnf`
+- [x] Refuse while the app runs; "Locate…" to choose an install folder by hand (saved)
+- [ ] Tried on Windows: Musiton setup and portable, Ungine with the administrator prompt accepted and declined
+- [ ] Tried on Linux: one `.deb`, one `.rpm`
 
 ## Phase 3 – Update all
 - [ ] One app after the other, progress on each card; one failure does not stop the rest
