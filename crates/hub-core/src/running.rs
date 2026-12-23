@@ -142,9 +142,12 @@ mod tests {
         let timesaver = app(AppId::Timesaver).unwrap();
         let helper = [process("Trace-App.exe", r"D:\Tools\trace-app.exe")];
         assert_eq!(blocking_setup(timesaver, &helper), Some("Trace-App.exe"));
-        // Other programs use FFmpeg too.
-        let ffmpeg = [process("ffmpeg.exe", r"D:\Video\ffmpeg.exe")];
-        assert_eq!(blocking_setup(app(AppId::Musiton).unwrap(), &ffmpeg), None);
+        // These usually run from elsewhere: other programs and Claude's plugin have own copies.
+        let copies = [
+            process("ffmpeg.exe", r"D:\Video\ffmpeg.exe"),
+            process("musiton-mcp.exe", r"D:\Plugins\musiton\musiton-mcp.exe"),
+        ];
+        assert_eq!(blocking_setup(app(AppId::Musiton).unwrap(), &copies), None);
     }
 
     #[test]

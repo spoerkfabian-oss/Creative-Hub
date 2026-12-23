@@ -154,7 +154,8 @@ pub struct AppInfo {
     /// Program file on Linux inside the install folder, e.g. `musiton`.
     pub exe_linux: &'static str,
     /// File names of the other programs the Windows setup installs; running, they block it. Only
-    /// names nobody else uses: Musiton's `ffmpeg.exe` is left out.
+    /// programs that do not usually run from elsewhere: not Musiton's `ffmpeg.exe`, nor
+    /// `musiton-mcp.exe`, of which Claude's plugin runs a copy of its own.
     pub helpers_windows: &'static [&'static str],
     /// Install folders searched on Windows, in order.
     pub dirs_windows: &'static [DirTemplate],
@@ -233,7 +234,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Digital audio workstation (DAW)",
         exe_windows: "Musiton.exe",
         exe_linux: "musiton",
-        helpers_windows: &["musiraw.exe", "musiton-mcp.exe"],
+        helpers_windows: &["musiraw.exe"],
         dirs_windows: &[DirTemplate::LocalAppData("Musiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/musiton")],
         linux_package_dir: "/opt/musiton",
