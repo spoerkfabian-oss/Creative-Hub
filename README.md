@@ -10,7 +10,8 @@ date or an update is available. An app installed somewhere else is found with "L
 
 Every download is checked against its SHA-256 before it is used, and an app that is running is
 never replaced. Timesaver, Knowlify and SysMon have no releases yet, so the hub does not install
-them yet. Updating everything at once comes in phase 3; see [ROADMAP.md](ROADMAP.md).
+them yet. "Update all" updates one app after the other; if one fails, the others go on. What is
+planned: [ROADMAP.md](ROADMAP.md).
 
 ## Build
 

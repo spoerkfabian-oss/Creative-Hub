@@ -19,8 +19,8 @@ pub enum Action {
     Install(AppId),
     /// Update the app.
     Update(AppId),
-    /// Stop the running download.
-    Cancel,
+    /// Stop the download of the app, or take it out of the waiting updates.
+    Cancel(AppId),
     /// Choose by hand the folder the app is installed in.
     Locate(AppId),
     /// Open the app's install folder.
@@ -99,31 +99,35 @@ impl AppCard {
     }
 
     /// Whether the card offers "Update".
-    fn can_update(&self, env: &Env) -> bool {
+    pub fn can_update(&self, env: &Env) -> bool {
         self.wants_update() && self.fitting_asset(env).is_some()
     }
 }
 
+/// What is being installed, and what comes after it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Jobs<'a> {
+    /// The running job.
+    pub running: Option<JobView>,
+    /// Apps that are updated after it.
+    pub waiting: &'a [AppId],
+}
+
 /// Draws the header and all cards; returns the actions the user triggered this frame.
-pub fn hub_ui(
-    ui: &mut egui::Ui,
-    cards: &[AppCard],
-    env: &Env,
-    job: Option<JobView>,
-) -> Vec<Action> {
+pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -> Vec<Action> {
     let mut actions = Vec::new();
     ui.horizontal(|ui| {
         ui.heading("Creative Hub");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if cards.iter().any(|c| c.can_update(env))
                 && ui
-                    .add_enabled(job.is_none(), egui::Button::new("Update all"))
+                    .add_enabled(jobs.running.is_none(), egui::Button::new("Update all"))
                     .clicked()
             {
                 actions.push(Action::UpdateAll);
             }
             // A second check while the first still runs would only cost GitHub requests.
-            let busy = job.is_some() || cards.iter().any(|c| c.latest.is_none());
+            let busy = jobs.running.is_some() || cards.iter().any(|c| c.latest.is_none());
             if ui
                 .add_enabled(!busy, egui::Button::new("Refresh"))
                 .clicked()
@@ -135,7 +139,7 @@ pub fn hub_ui(
     ui.add_space(6.0);
     egui::ScrollArea::vertical().show(ui, |ui| {
         for card in cards {
-            card_ui(ui, card, env, job, &mut actions);
+            card_ui(ui, card, env, jobs, &mut actions);
             ui.add_space(4.0);
         }
     });
@@ -147,9 +151,10 @@ fn card_ui(
     ui: &mut egui::Ui,
     card: &AppCard,
     env: &Env,
-    job: Option<JobView>,
+    jobs: Jobs<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let id = card.info.id;
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(card.info.name).strong().size(16.0));
@@ -163,9 +168,15 @@ fn card_ui(
                 ui.label(status_text(status));
             }
         });
-        ui.horizontal(|ui| match job {
-            Some(job) if job.id == card.info.id => job_ui(ui, job, actions),
-            _ => buttons_ui(ui, card, env, job.is_some(), actions),
+        ui.horizontal(|ui| match jobs.running {
+            Some(job) if job.id == id => job_ui(ui, job, actions),
+            _ if jobs.waiting.contains(&id) => {
+                ui.label("Waiting for its turn…");
+                if ui.button("Cancel").clicked() {
+                    actions.push(Action::Cancel(id));
+                }
+            }
+            running => buttons_ui(ui, card, env, running.is_some(), actions),
         });
         let installable =
             card.installed == Some(Installed::NotInstalled) && card.fitting_asset(env).is_some();
@@ -191,7 +202,7 @@ fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
             let text = format!("Downloading… {} MB", done / 1_000_000);
             ui.add(egui::ProgressBar::new(part).text(text).desired_width(300.0));
             if ui.button("Cancel").clicked() {
-                actions.push(Action::Cancel);
+                actions.push(Action::Cancel(job.id));
             }
         }
         Stage::Installing => {
@@ -379,18 +390,21 @@ pub(crate) mod tests {
 
     /// Draws `cards`, clicks the button labelled `click` (if given) and collects the actions.
     fn run(cards: Vec<AppCard>, click: Option<&str>) -> Harness<'static, Vec<Action>> {
-        run_with_job(cards, None, click)
+        run_with_jobs(cards, None, &[], click)
     }
 
-    /// [`run`] while `job` runs.
-    fn run_with_job(
+    /// [`run`] while `running` runs and `waiting` wait.
+    fn run_with_jobs(
         cards: Vec<AppCard>,
-        job: Option<JobView>,
+        running: Option<JobView>,
+        waiting: &'static [AppId],
         click: Option<&str>,
     ) -> Harness<'static, Vec<Action>> {
         let env = env();
         let mut harness = Harness::new_ui_state(
-            move |ui, actions: &mut Vec<Action>| actions.extend(hub_ui(ui, &cards, &env, job)),
+            move |ui, actions: &mut Vec<Action>| {
+                actions.extend(hub_ui(ui, &cards, &env, Jobs { running, waiting }))
+            },
             Vec::new(),
         );
         // A fixed number of frames: a spinner never comes to rest.
@@ -569,12 +583,17 @@ pub(crate) mod tests {
             Some(Ok(release(Some(42), None))),
         )];
         let id = AppId::Musiton;
-        let harness = run_with_job(cards.clone(), job(id, Stage::Downloading), Some("Cancel"));
-        assert_eq!(harness.state(), &vec![Action::Cancel]);
+        let harness = run_with_jobs(
+            cards.clone(),
+            job(id, Stage::Downloading),
+            &[],
+            Some("Cancel"),
+        );
+        assert_eq!(harness.state(), &vec![Action::Cancel(id)]);
         for hidden in ["Update", "Start"] {
             assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
         }
-        let harness = run_with_job(cards, job(id, Stage::Installing), None);
+        let harness = run_with_jobs(cards, job(id, Stage::Installing), &[], None);
         harness.get_by_label("Installing… the system may ask for your permission");
         assert!(harness.query_by_label("Cancel").is_none());
     }
@@ -587,12 +606,27 @@ pub(crate) mod tests {
         )];
         for label in ["Update", "Update all", "Refresh"] {
             let other = job(AppId::Ungine, Stage::Downloading);
-            let harness = run_with_job(cards.clone(), other, Some(label));
+            let harness = run_with_jobs(cards.clone(), other, &[], Some(label));
             assert!(harness.state().is_empty(), "{label}");
         }
         let other = job(AppId::Ungine, Stage::Downloading);
-        let harness = run_with_job(cards, other, Some("Start"));
+        let harness = run_with_jobs(cards, other, &[], Some("Start"));
         assert_eq!(harness.state(), &vec![Action::Start(AppId::Musiton)]);
+    }
+
+    #[test]
+    fn a_waiting_app_can_be_taken_out() {
+        let cards = vec![card(
+            Some(portable(Some(41))),
+            Some(Ok(release(Some(42), None))),
+        )];
+        let other = job(AppId::Ungine, Stage::Installing);
+        let harness = run_with_jobs(cards, other, &[AppId::Musiton], Some("Cancel"));
+        assert_eq!(harness.state(), &vec![Action::Cancel(AppId::Musiton)]);
+        harness.get_by_label("Waiting for its turn…");
+        for hidden in ["Update", "Start"] {
+            assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
+        }
     }
 
     #[test]

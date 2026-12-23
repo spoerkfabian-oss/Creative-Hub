@@ -4,6 +4,7 @@
 - 2026-12-23: Creative Hub is written in Rust, Windows first, Linux too. Built with the agents (planner, coder-a + coder-b, code-reviewer).
 - 2026-12-23: Licence MIT OR Apache-2.0 (like Musiton).
 - 2026-12-23: Knowlify and SysMon join as sixth and seventh app.
+- 2026-12-23: Phase 3 starts before the trial of phase 2 on real computers.
 
 ## Contracts with the app projects
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
@@ -33,3 +34,4 @@
 - 2026-12-23: phase 0 (workspace, CI, docs, agents).
 - 2026-12-23: phase 1 (coder-a: hub-core; coder-b: hub-app; cross-reviewed): cards, local status, release query, `--demo`, `--screenshot`. 45 + 20 tests.
 - 2026-12-23: CI repaired (it had never got past the checkout). Phase 2 built: install, update, start, "Locate…", cancel, settings.
+- 2026-12-23: Phase 3 built: "Update all" with waiting apps, cancel per app, a summary at the end.

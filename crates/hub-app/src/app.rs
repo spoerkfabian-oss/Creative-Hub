@@ -9,11 +9,8 @@ use hub_core::source::ReleaseSource;
 
 use crate::computer::Computer;
 use crate::job::{Installer, Progress, Stage};
-use crate::view::{hub_ui, Action, AppCard, JobView};
+use crate::view::{hub_ui, Action, AppCard, JobView, Jobs};
 use crate::worker::{install, locate, refresh, start, FolderPicker, Msg, Reply};
-
-/// What the window shows for actions that come with a later phase.
-const NOT_YET: &str = "Coming in the next phase";
 
 /// Shown when the window is closed while files are being replaced.
 const NOT_NOW: &str = "Creative Hub can be closed as soon as the installation is finished";
@@ -47,8 +44,32 @@ pub struct HubApp {
     reply: Reply,
     rx: mpsc::Receiver<Msg>,
     job: Option<(AppId, Arc<Progress>)>,
+    batch: Option<Batch>,
     notice: Option<String>,
     screenshot: Option<Screenshot>,
+}
+
+/// A running "Update all".
+#[derive(Debug, Default)]
+struct Batch {
+    /// Apps still to be updated, in order.
+    waiting: Vec<AppId>,
+    updated: usize,
+    failed: usize,
+}
+
+impl Batch {
+    /// What the window says at the end.
+    fn summary(&self) -> String {
+        let updated = match self.updated {
+            1 => "1 app updated".to_owned(),
+            n => format!("{n} apps updated"),
+        };
+        match self.failed {
+            0 => updated,
+            n => format!("{updated}, {n} not (see the cards)"),
+        }
+    }
 }
 
 /// A screenshot still to be taken.
@@ -76,6 +97,7 @@ impl HubApp {
             reply,
             rx,
             job: None,
+            batch: None,
             notice: None,
             screenshot: None,
         }
@@ -99,10 +121,6 @@ impl HubApp {
     /// Puts the background results that arrived into the cards.
     fn drain(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
-            if matches!(msg, Msg::JobDone(..)) {
-                self.job = None;
-                self.notice = None;
-            }
             let id = match &msg {
                 Msg::Local(id, _)
                 | Msg::Latest(id, _)
@@ -115,8 +133,77 @@ impl HubApp {
             match msg {
                 Msg::Local(_, installed) => card.installed = Some(installed),
                 Msg::Latest(_, latest) => card.latest = Some(latest),
-                Msg::JobDone(_, result) => card.message = result.err().map(|e| e.to_string()),
+                Msg::JobDone(_, result) => {
+                    let updated = result.is_ok();
+                    card.message = result.err().map(|e| e.to_string());
+                    self.job_ended(updated);
+                }
                 Msg::Problem(_, text) => card.message = Some(text),
+            }
+        }
+    }
+
+    /// Makes room for the next job and starts it if "Update all" runs.
+    fn job_ended(&mut self, updated: bool) {
+        self.job = None;
+        self.notice = None;
+        if let Some(batch) = &mut self.batch {
+            if updated {
+                batch.updated += 1;
+            } else {
+                batch.failed += 1;
+            }
+        }
+        self.next_in_batch();
+    }
+
+    /// Starts the next waiting update; after the last one the window says how it went.
+    fn next_in_batch(&mut self) {
+        while let Some(batch) = &mut self.batch {
+            if batch.waiting.is_empty() {
+                self.notice = Some(batch.summary());
+                self.batch = None;
+                return;
+            }
+            let id = batch.waiting.remove(0);
+            self.start_job(id);
+            if self.job.is_some() {
+                return;
+            }
+        }
+    }
+
+    /// Updates every app that has an update, one after the other.
+    fn update_all(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        let env = &self.services.computer.env;
+        let waiting: Vec<AppId> = self
+            .cards
+            .iter()
+            .filter(|c| c.can_update(env))
+            .map(|c| c.info.id)
+            .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        self.notice = None;
+        self.batch = Some(Batch {
+            waiting,
+            ..Batch::default()
+        });
+        self.next_in_batch();
+    }
+
+    /// Stops the download of `id`, or takes it out of the waiting updates.
+    fn cancel(&mut self, id: AppId) {
+        match &self.job {
+            Some((running, progress)) if *running == id => progress.cancel(),
+            _ => {
+                if let Some(batch) = &mut self.batch {
+                    batch.waiting.retain(|w| *w != id);
+                }
             }
         }
     }
@@ -126,11 +213,7 @@ impl HubApp {
         match action {
             Action::Refresh => self.refresh(),
             Action::Install(id) | Action::Update(id) => self.start_job(id),
-            Action::Cancel => {
-                if let Some((_, progress)) = &self.job {
-                    progress.cancel();
-                }
-            }
+            Action::Cancel(id) => self.cancel(id),
             Action::Start(id) => self.start_app(id),
             Action::Locate(id) => {
                 let (services, reply) = (self.services.clone(), self.reply.clone());
@@ -140,7 +223,7 @@ impl HubApp {
                 }
             }
             Action::OpenFolder(id) => self.open_folder(id),
-            Action::UpdateAll => self.notice = Some(NOT_YET.to_owned()),
+            Action::UpdateAll => self.update_all(),
         }
     }
 
@@ -196,6 +279,11 @@ impl HubApp {
         }
     }
 
+    /// The apps that wait for their update.
+    fn waiting(&self) -> &[AppId] {
+        self.batch.as_ref().map_or(&[], |b| &b.waiting)
+    }
+
     /// The running job as the cards show it.
     fn job_view(&self) -> Option<JobView> {
         self.job.as_ref().map(|(id, progress)| JobView {
@@ -210,6 +298,10 @@ impl HubApp {
     fn guard_close(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
+        }
+        // Whoever closes the window does not want further updates to start.
+        if let Some(batch) = &mut self.batch {
+            batch.waiting.clear();
         }
         if let Some((_, progress)) = &self.job {
             progress.cancel();
@@ -282,12 +374,11 @@ impl eframe::App for HubApp {
         }
         let actions = egui::CentralPanel::default_margins()
             .show(ui, |ui| {
-                hub_ui(
-                    ui,
-                    &self.cards,
-                    &self.services.computer.env,
-                    self.job_view(),
-                )
+                let jobs = Jobs {
+                    running: self.job_view(),
+                    waiting: self.waiting(),
+                };
+                hub_ui(ui, &self.cards, &self.services.computer.env, jobs)
             })
             .inner;
         for action in actions {
@@ -369,7 +460,7 @@ mod tests {
     fn refresh_sets_every_card_back_to_checking() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
-        app.notice = Some(NOT_YET.to_owned());
+        app.notice = Some("old".to_owned());
         app.execute(Action::Refresh);
         let card = &app.cards[0];
         assert!(card.installed.is_none() && card.latest.is_none());
@@ -409,12 +500,85 @@ mod tests {
         assert_eq!(message, Some("The app could not be started: no"));
     }
 
+    /// Three apps with an update, and one that is up to date.
+    fn app_with_updates(tmp: &tempfile::TempDir) -> HubApp {
+        let mut app = app(tmp);
+        let card = app.cards[0].clone();
+        let with_id = |id| {
+            // Leaked: tests only.
+            let info: &'static AppInfo = Box::leak(Box::new(AppInfo { id, ..APP }));
+            AppCard {
+                info,
+                ..card.clone()
+            }
+        };
+        app.cards = [AppId::Ungine, AppId::Musiton, AppId::Ambiton]
+            .map(with_id)
+            .to_vec();
+        app.cards.push(AppCard {
+            latest: Some(Ok(release(Some(41), None))),
+            ..with_id(AppId::Soundify)
+        });
+        // The workers' own answers go nowhere: the test decides how a job ends.
+        app.reply.tx = mpsc::channel().0;
+        app
+    }
+
+    /// The app being updated now, and the ones that wait.
+    fn order(app: &HubApp) -> (Option<AppId>, &[AppId]) {
+        (app.job.as_ref().map(|j| j.0), app.waiting())
+    }
+
+    /// Ends the running job with `result`, as its worker would.
+    fn end_job(app: &mut HubApp, result: Result<(), JobError>) {
+        let id = app.job.as_ref().unwrap().0;
+        let (tx, rx) = mpsc::channel();
+        app.rx = rx;
+        tx.send(Msg::JobDone(id, result)).unwrap();
+        app.drain();
+    }
+
     #[test]
-    fn update_all_shows_a_notice() {
+    fn update_all_goes_on_after_a_failure() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut app = app(&tmp);
+        let mut app = app_with_updates(&tmp);
+        let (ungine, musiton, ambiton) = (AppId::Ungine, AppId::Musiton, AppId::Ambiton);
         app.execute(Action::UpdateAll);
-        assert_eq!(app.notice.as_deref(), Some(NOT_YET));
+        assert_eq!(order(&app), (Some(ungine), &[musiton, ambiton][..]));
+        // A second click changes nothing.
+        app.execute(Action::UpdateAll);
+        assert_eq!(order(&app), (Some(ungine), &[musiton, ambiton][..]));
+        end_job(&mut app, Ok(()));
+        assert_eq!(order(&app), (Some(musiton), &[ambiton][..]));
+        end_job(&mut app, Err(JobError::Running("x".to_owned())));
+        assert_eq!(order(&app), (Some(ambiton), &[][..]));
+        assert!(app.cards[1].message.is_some());
+        end_job(&mut app, Ok(()));
+        assert_eq!(order(&app), (None, &[][..]));
+        let notice = app.notice.as_deref();
+        assert_eq!(notice, Some("2 apps updated, 1 not (see the cards)"));
+    }
+
+    #[test]
+    fn a_waiting_update_can_be_taken_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_updates(&tmp);
+        app.execute(Action::UpdateAll);
+        app.execute(Action::Cancel(AppId::Musiton));
+        assert_eq!(order(&app), (Some(AppId::Ungine), &[AppId::Ambiton][..]));
+        // The running one is not affected.
+        assert!(app.job.as_ref().unwrap().1.check().is_ok());
+        end_job(&mut app, Ok(()));
+        assert_eq!(order(&app), (Some(AppId::Ambiton), &[][..]));
+    }
+
+    #[test]
+    fn update_all_without_updates_does_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_updates(&tmp);
+        app.cards.drain(..3);
+        app.execute(Action::UpdateAll);
+        assert!(app.job.is_none() && app.batch.is_none() && app.notice.is_none());
     }
 
     #[test]

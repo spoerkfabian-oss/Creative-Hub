@@ -5,11 +5,12 @@
 | 0 | Setup and CI | done |
 | 1 | Cards, local status, release query | done |
 | 2 | Start, install, update (one app) | built, trial on real computers open |
-| 3 | Update all | open |
+| 3 | Update all | done |
 | 4 | Hub self-updater | open |
 | 5 | Installer workflows | open |
 
-A phase starts only when every box of the phase before it is ticked.
+A phase starts only when every box of the phase before it is ticked. (Phase 3 was started before
+the trial of phase 2 on real computers, at the owner's request.)
 
 ## Phase 0 – Setup and CI
 - [x] Workspace `hub-core` + `hub-app` (binary `creative-hub`), pinned Rust, licences
@@ -32,7 +33,7 @@ A phase starts only when every box of the phase before it is ticked.
 - [ ] Tried on Linux: one `.deb`, one `.rpm`
 
 ## Phase 3 – Update all
-- [ ] One app after the other, progress on each card; one failure does not stop the rest
+- [x] One app after the other, progress on each card; one failure does not stop the rest
 
 ## Phase 4 – Hub self-updater
 - [ ] The hub updates itself like Musiton does
