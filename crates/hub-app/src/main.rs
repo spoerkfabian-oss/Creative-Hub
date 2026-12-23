@@ -3,6 +3,9 @@
 //! `--demo` shows stored release answers and made-up installs (no network);
 //! `--screenshot <file.png>` saves the first complete frame and quits.
 
+// No console window beside the hub on Windows; a debug build keeps it for messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -78,7 +81,25 @@ fn folder_dialog() -> FolderPicker {
     })
 }
 
+/// Shows why the hub could not start: without a console nobody would see it otherwise.
+fn show_problem(problem: &anyhow::Error) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Creative Hub")
+        .set_description(format!("Creative Hub could not start: {problem:#}"))
+        .show();
+}
+
 fn main() -> anyhow::Result<()> {
+    let result = run();
+    if let (Err(problem), false) = (&result, cfg!(debug_assertions)) {
+        show_problem(problem);
+    }
+    result
+}
+
+/// Opens the window and waits until it is closed.
+fn run() -> anyhow::Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
     let services = if args.demo {
         demo_services()?

@@ -11,11 +11,13 @@
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
 - Releases are tagged `build-<n>`; Ungine also publishes `v<version>` releases. SHA-256 comes from GitHub's asset `digest`, or from a `SHA256SUMS`/`SHA256SUMS.txt` file.
 
-- What phase 5 must deliver for the hub's own updater: the file names in `catalog::HUB`, program `creative-hub(.exe)` directly in the archive or install folder, `/opt/creative-hub` and package name `creative-hub` on Linux, `build.txt` next to the program in every package, package version `0.1.0.<n>`, and `CREATIVE_HUB_BUILD=<n>` set while building.
+- What phase 5 must deliver for the hub's own updater: the file names in `catalog::HUB`, program `creative-hub(.exe)` directly in the archive or install folder, `/opt/creative-hub` and package name `creative-hub` on Linux, `build.txt` next to the program in every package, package version `0.1.0.<n>`, and `CREATIVE_HUB_BUILD=<n>` set while building. The portable `.zip` holds only `creative-hub.exe` and `build.txt`: a hub in Downloads would otherwise replace the user's own files of the same name (`README.md`, …).
 
 ## Open issues
+- Phase 4 was built twice by mistake. Branch `claude/ecstatic-hawking-a92f71` keeps the other version (a helper program that installs after the hub has closed) as a reference; it is not to be merged.
 - The hub's own update is tested with made-up systems only; no hub release exists yet.
-- If the power fails in the instant between moving the old hub away and putting the new one in place, no hub program is left. Running the setup again repairs it.
+- If the power fails in the instant between moving the old hub away and putting the new one in place, no hub program is left. The old one is in `.creative-hub-update\old` in the hub's folder and can be moved back by hand; a new download works too.
+- A `build.txt` of something else beside a portable hub is taken for the hub's own: the hub then offers a wrong update or none.
 - After an own update Windows' list of installed programs still shows the version of the last setup.
 - Phase 2 is tested with made-up systems only; the trial on real computers is open (see ROADMAP).
 - Timesaver, Knowlify and SysMon have no releases. Their facts are the usual pattern (Knowlify's come from its session; SysMon's repository is still empty). Check them against the first release, then set `verified: true`. Timesaver plans an Inno Setup installer, which needs its own `SetupKind`.
@@ -38,6 +40,7 @@
 - Own update on Windows: always file by file from the portable `.zip`, also for a setup install. Windows lets the file of a running program be moved; a setup would run after the hub has closed, so nobody could report a failure.
 - A file exchange counts as finished only once the file `finished` is written in the staging folder; without it the old files are put back. The program goes last. The old hub program is deleted by the next check after it has ended.
 - A hub in the same folder as an app is not updated: both would share one `build.txt`.
+- Release builds have no console window on Windows, so a hub that cannot start says why in a message window (on Linux only where `zenity` is installed). Debug builds only print it.
 - A hub built by hand (no `CREATIVE_HUB_BUILD`) never looks for its own updates.
 - `build.txt` may start with a UTF-8 BOM (Notepad, PowerShell 5).
 
