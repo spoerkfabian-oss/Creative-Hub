@@ -51,9 +51,28 @@ impl MockSource {
         self
     }
 
-    /// Stored answers for all five apps (some up to date, some not, one offline).
+    /// Stored answers for all five apps (from `tests/fixtures/`): Musiton `build-42`, Ungine
+    /// `v1.2.0` (no build number), Ambiton `build-12`, Soundify `build-7`; Timesaver answers
+    /// "no release yet".
     pub fn demo() -> Self {
         Self::new()
+            .with_json(
+                "spoerkfabian-oss/Musiton",
+                include_str!("../tests/fixtures/musiton-build-42.json"),
+            )
+            .with_json(
+                "spoerkfabian-oss/Ungine",
+                include_str!("../tests/fixtures/ungine-v-tag.json"),
+            )
+            .with_json(
+                "spoerkfabian-oss/Ambiton",
+                include_str!("../tests/fixtures/ambiton-build.json"),
+            )
+            .with_json(
+                "spoerkfabian-oss/Soundify",
+                include_str!("../tests/fixtures/soundify-build.json"),
+            )
+            .with_error("spoerkfabian-oss/Timesaver", FetchError::NoRelease)
     }
 }
 
@@ -64,5 +83,58 @@ impl ReleaseSource for MockSource {
             Some(Err(e)) => Err(e.clone()),
             None => Err(FetchError::NoRelease),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{app, catalog, AppId};
+
+    fn build_of(source: &MockSource, id: AppId) -> Result<Option<u64>, FetchError> {
+        source
+            .latest(app(id).unwrap().repo)
+            .map(|r| r.version.build)
+    }
+
+    #[test]
+    fn demo_answers_every_app() {
+        let demo = MockSource::demo();
+        assert_eq!(build_of(&demo, AppId::Musiton), Ok(Some(42)));
+        assert_eq!(build_of(&demo, AppId::Ungine), Ok(None));
+        assert_eq!(build_of(&demo, AppId::Ambiton), Ok(Some(12)));
+        assert_eq!(build_of(&demo, AppId::Soundify), Ok(Some(7)));
+        assert_eq!(
+            build_of(&demo, AppId::Timesaver),
+            Err(FetchError::NoRelease)
+        );
+        for a in catalog() {
+            assert!(demo.answers.contains_key(a.repo), "{}", a.name);
+        }
+    }
+
+    #[test]
+    fn mock_answers() {
+        let source = MockSource::new()
+            .with_json("a/b", include_str!("../tests/fixtures/broken.json"))
+            .with_json("a/c", include_str!("../tests/fixtures/bad-tag.json"))
+            .with_error("a/d", FetchError::RateLimited)
+            .with_error("a/e", FetchError::Offline("no network".to_owned()));
+        assert_eq!(
+            source.latest("a/b"),
+            Err(FetchError::BadAnswer(ReleaseError::BadJson))
+        );
+        assert_eq!(
+            source.latest("a/c"),
+            Err(FetchError::BadAnswer(ReleaseError::BadTag(
+                "nightly".to_owned()
+            )))
+        );
+        assert_eq!(source.latest("a/d"), Err(FetchError::RateLimited));
+        assert_eq!(
+            source.latest("a/e"),
+            Err(FetchError::Offline("no network".to_owned()))
+        );
+        assert_eq!(source.latest("a/unknown"), Err(FetchError::NoRelease));
     }
 }

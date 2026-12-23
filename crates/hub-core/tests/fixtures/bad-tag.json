@@ -1,0 +1,18 @@
+{
+  "url": "https://api.github.com/repos/spoerkfabian-oss/Musiton/releases/1",
+  "tag_name": "nightly",
+  "name": "nightly",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-20T10:00:00Z",
+  "body": "Nightly build.",
+  "assets": [
+    {
+      "name": "Musiton-setup.exe",
+      "size": 1024,
+      "content_type": "application/octet-stream",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/nightly/Musiton-setup.exe",
+      "digest": "sha256:f5260cd57ab3c97f7393d8ae036d291d1ab4f6db128966d4e3c3ba76e50804ff"
+    }
+  ]
+}
