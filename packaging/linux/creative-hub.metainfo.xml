@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.spoerkfabian_oss.CreativeHub</id>
+  <name>Creative Hub</name>
+  <summary>Install, update and start the Creative suite</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>
+      Creative Hub shows which apps of the Creative suite are installed and which build is the
+      newest, and installs, updates and starts them.
+    </p>
+  </description>
+  <launchable type="desktop-id">creative-hub.desktop</launchable>
+  <url type="homepage">https://github.com/spoerkfabian-oss/Creative-Hub</url>
+  <provides>
+    <binary>creative-hub</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

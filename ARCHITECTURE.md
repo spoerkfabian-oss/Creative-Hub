@@ -27,6 +27,9 @@ crates/
    └─ main.rs      # command line (--demo, --screenshot <png>), window
 ```
 
+`packaging/` and `scripts/` make the Linux packages, `crates/hub-app/Cargo.toml` describes the Windows
+setup, and `.github/workflows/installer.yml` builds, tries and publishes all of it.
+
 Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends on egui or network code.
 
 ## Rules

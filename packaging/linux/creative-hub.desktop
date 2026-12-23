@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Creative Hub
+GenericName=App launcher
+Comment=Install, update and start the Creative suite
+Exec=creative-hub
+Icon=creative-hub
+Terminal=false
+Categories=Utility;
+Keywords=Musiton;Ungine;Ambiton;Soundify;update;
+StartupWMClass=creative-hub

@@ -41,6 +41,7 @@
 - A file exchange counts as finished only once the file `finished` is written in the staging folder; without it the old files are put back. The program goes last. The old hub program is deleted by the next check after it has ended.
 - A hub in the same folder as an app is not updated: both would share one `build.txt`.
 - Release builds have no console window on Windows, so a hub that cannot start says why in a message window (on Linux only where `zenity` is installed). Debug builds only print it.
+- Releases: every push to `main` that changes more than texts publishes `build-<run number>`, but only if the tests pass and all packages were built and installed once. The five newest stay. The files are not signed (a certificate costs money).
 - A hub built by hand (no `CREATIVE_HUB_BUILD`) never looks for its own updates.
 - `build.txt` may start with a UTF-8 BOM (Notepad, PowerShell 5).
 
@@ -51,3 +52,4 @@
 - 2026-12-23: Phase 3 built: "Update all" with waiting apps, cancel per app, a summary at the end.
 - 2026-12-23: Hourly check, question before updating a chosen folder, "Locate…" also for installed apps, package manager per app; the demo can no longer write into a real app's folder.
 - 2026-12-23: Phase 4 built before phase 5 (owner decision): the hub updates itself.
+- 2026-12-23: Phase 5 built (owner decision, with the trials of phases 2 and 4 still open): app icon, setup, portable copy, Linux packages, release workflow.

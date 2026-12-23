@@ -16,6 +16,16 @@ them yet. When a newer hub is out, a line at the top offers "Update the hub". "U
 apps whose installed build is unknown and folders the hub has to ask about first. What is
 planned: [ROADMAP.md](ROADMAP.md).
 
+## Install
+
+From the [newest release](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest):
+
+- **Windows:** `CreativeHub-setup.exe`, or `CreativeHub-portable.zip` to unpack anywhere. The files
+  are not signed, so Windows may warn: "More info", then "Run anyway".
+- **Ubuntu, Zorin, Mint, Debian:** `CreativeHub-linux-amd64.deb`
+- **Fedora:** `CreativeHub-linux-x86_64.rpm`
+- **Other Linux:** `CreativeHub-linux-x86_64.tar.gz`; this copy does not update itself.
+
 ## Build
 
 Install [Rust](https://rustup.rs) (on Windows with the Visual Studio C++ build tools), then:

@@ -19,6 +19,9 @@ use hub_app::system::RealSystem;
 use hub_app::worker::FolderPicker;
 use hub_core::source::MockSource;
 
+/// The window's icon.
+const ICON: &[u8] = include_bytes!("../assets/icon-256.png");
+
 /// The command line.
 #[derive(Debug, Default)]
 struct Args {
@@ -117,6 +120,9 @@ fn run() -> anyhow::Result<()> {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_title("Creative Hub")
+            // The name of the start-menu entry on Linux.
+            .with_app_id("creative-hub")
+            .with_icon(eframe::icon_data::from_png_bytes(ICON).context("damaged icon")?)
             .with_inner_size([720.0, 640.0]),
         ..Default::default()
     };
