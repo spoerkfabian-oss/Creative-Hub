@@ -443,6 +443,7 @@ pub(crate) mod tests {
         description: "A DAW",
         exe_windows: "Musiton.exe",
         exe_linux: "musiton",
+        helpers_windows: &[],
         dirs_windows: &[DirTemplate::LocalAppData("Musiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/musiton")],
         linux_package_dir: "/opt/musiton",

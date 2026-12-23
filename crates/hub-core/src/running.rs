@@ -35,13 +35,14 @@ fn program_name(app: &AppInfo, platform: Platform) -> &'static str {
 
 /// The name of a running program that must be closed before a Windows setup of `app` runs. The
 /// setups end every program of the app's name without asking, whatever folder it is in, and
-/// they may replace a copy the hub does not know.
+/// they may replace a copy the hub does not know. Its helper programs are not ended, but their files
+/// are locked while they run, so the setup would fail halfway.
 pub fn blocking_setup<'p>(app: &AppInfo, processes: &'p [Process]) -> Option<&'p str> {
-    let name = program_name(app, Platform::Windows);
-    processes
-        .iter()
-        .map(|p| p.name.as_str())
-        .find(|n| n.eq_ignore_ascii_case(name))
+    let main = program_name(app, Platform::Windows);
+    processes.iter().map(|p| p.name.as_str()).find(|name| {
+        let mut names = app.helpers_windows.iter().chain([&main]);
+        names.any(|n| n.eq_ignore_ascii_case(name))
+    })
 }
 
 /// The name of a running program that must be closed before the `app` installed in `dir` is
@@ -134,6 +135,16 @@ mod tests {
         assert_eq!(blocking_setup(ungine, &list), Some("ungineeditor.exe"));
         let musiton = app(AppId::Musiton).unwrap();
         assert_eq!(blocking_setup(musiton, &list), None);
+    }
+
+    #[test]
+    fn a_setup_is_blocked_by_helper_programs() {
+        let timesaver = app(AppId::Timesaver).unwrap();
+        let helper = [process("Trace-App.exe", r"D:\Tools\trace-app.exe")];
+        assert_eq!(blocking_setup(timesaver, &helper), Some("Trace-App.exe"));
+        // Other programs use FFmpeg too.
+        let ffmpeg = [process("ffmpeg.exe", r"D:\Video\ffmpeg.exe")];
+        assert_eq!(blocking_setup(app(AppId::Musiton).unwrap(), &ffmpeg), None);
     }
 
     #[test]

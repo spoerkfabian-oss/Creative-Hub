@@ -153,6 +153,9 @@ pub struct AppInfo {
     pub exe_windows: &'static str,
     /// Program file on Linux inside the install folder, e.g. `musiton`.
     pub exe_linux: &'static str,
+    /// File names of the other programs the Windows setup installs; running, they block it. Only
+    /// names nobody else uses: Musiton's `ffmpeg.exe` is left out.
+    pub helpers_windows: &'static [&'static str],
     /// Install folders searched on Windows, in order.
     pub dirs_windows: &'static [DirTemplate],
     /// Install folders searched on Linux, in order.
@@ -206,6 +209,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Game engine",
         exe_windows: "bin/UngineEditor.exe",
         exe_linux: "bin/UngineEditor",
+        helpers_windows: &["UnginePlayer.exe", "UngineCook.exe"],
         dirs_windows: &[DirTemplate::ProgramFiles("Ungine")],
         dirs_linux: &[DirTemplate::Absolute("/opt/ungine")],
         linux_package_dir: "/opt/ungine",
@@ -229,6 +233,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Digital audio workstation (DAW)",
         exe_windows: "Musiton.exe",
         exe_linux: "musiton",
+        helpers_windows: &["musiraw.exe", "musiton-mcp.exe"],
         dirs_windows: &[DirTemplate::LocalAppData("Musiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/musiton")],
         linux_package_dir: "/opt/musiton",
@@ -252,6 +257,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Foley and sound-effect synth",
         exe_windows: "Ambiton.exe",
         exe_linux: "ambiton",
+        helpers_windows: &[],
         dirs_windows: &[DirTemplate::LocalAppData("Ambiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/ambiton")],
         linux_package_dir: "/opt/ambiton",
@@ -275,6 +281,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Wavetable synth",
         exe_windows: "Soundify.exe",
         exe_linux: "soundify",
+        helpers_windows: &[],
         dirs_windows: &[DirTemplate::LocalAppData("Soundify")],
         dirs_linux: &[DirTemplate::Absolute("/usr/bin")],
         linux_package_dir: "/usr/bin",
@@ -298,6 +305,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Code and frame profiler",
         exe_windows: "Timesaver.exe",
         exe_linux: "timesaver",
+        helpers_windows: &["trace-app.exe"],
         dirs_windows: &[DirTemplate::LocalAppData("Timesaver")],
         dirs_linux: &[DirTemplate::Absolute("/opt/timesaver")],
         linux_package_dir: "/opt/timesaver",
@@ -321,6 +329,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "Notes and canvas",
         exe_windows: "Knowlify.exe",
         exe_linux: "knowlify",
+        helpers_windows: &[],
         dirs_windows: &[DirTemplate::LocalAppData("Knowlify")],
         dirs_linux: &[DirTemplate::Absolute("/opt/knowlify")],
         linux_package_dir: "/opt/knowlify",
@@ -344,6 +353,7 @@ static CATALOG: [AppInfo; 7] = [
         description: "System monitor",
         exe_windows: "SysMon.exe",
         exe_linux: "sysmon",
+        helpers_windows: &[],
         dirs_windows: &[DirTemplate::LocalAppData("SysMon")],
         dirs_linux: &[DirTemplate::Absolute("/opt/sysmon")],
         linux_package_dir: "/opt/sysmon",
@@ -373,6 +383,7 @@ pub static HUB: AppInfo = AppInfo {
     description: "This launcher",
     exe_windows: "creative-hub.exe",
     exe_linux: "creative-hub",
+    helpers_windows: &[],
     dirs_windows: &[],
     dirs_linux: &[],
     linux_package_dir: "/opt/creative-hub",

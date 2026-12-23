@@ -31,7 +31,7 @@
 - Timesaver's facts were checked against the files of its first release (`build-4`) on 2026-12-23. Its folder also holds the command line tool `trace-app`; if that runs, it blocks an update too.
 - Setups run without questions: cargo-packager with `/P`, Ungine with `/S` through PowerShell (administrator prompt). `/D=` names the present folder on updates.
 - No checksum (neither GitHub's digest nor a checksum list) = no installation.
-- The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install.
+- The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install. The same holds for helper programs such as `trace-app.exe` (`helpers_windows` in the catalog): their files are locked while they run. `ffmpeg.exe` does not count, because other programs use it too.
 - Linux `.tar.gz` files are not installed by the hub: they have no installer and no package manager to update or remove them. Use the `.deb` or `.rpm`.
 - Settings: `%APPDATA%\CreativeHub\settings.json`, `~/.config/creative-hub/settings.json`, format version 1. A damaged file is kept as `settings.bad`; a file of a newer version is never overwritten.
 - Exception to "temporary files live in `%TEMP%`": checked files of a portable update are staged inside the install folder, because renaming works only on one drive.
