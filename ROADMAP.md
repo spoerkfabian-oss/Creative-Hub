@@ -6,8 +6,8 @@
 | 1 | Cards, local status, release query | done |
 | 2 | Start, install, update (one app) | built, trial on real computers open |
 | 3 | Update all | done |
-| 4 | Hub self-updater | open |
-| 5 | Installer workflows | open |
+| 4 | Hub self-updater | built, trial with two releases open |
+| 5 | Installer workflows | built, first release open |
 
 A phase starts only when every box of the phase before it is ticked. (Phase 3 was started before
 the trial of phase 2 on real computers, at the owner's request.)
@@ -41,4 +41,6 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [ ] Tried with two published hub builds (needs phase 5): Windows setup and portable, one `.deb`, one `.rpm`
 
 ## Phase 5 – Installer workflows
-- [ ] `CreativeHub-setup.exe`, `CreativeHub-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`; `build.txt` next to the program
+- [x] `CreativeHub-setup.exe`, `CreativeHub-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; `build.txt` next to the program
+- [x] Published as `build-<n>` only when all tests pass and every package was built and installed once
+- [ ] First release published

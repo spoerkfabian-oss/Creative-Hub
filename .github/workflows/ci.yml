@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  # On main installer.yml runs this before it publishes.
+  workflow_call:
 
 permissions:
   contents: read

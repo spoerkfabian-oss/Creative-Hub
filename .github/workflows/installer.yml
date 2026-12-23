@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # Texts alone make no new build: every build asks all users to update.
+    paths-ignore: ["**.md", ".claude/**"]
+  # Tries the packaging without publishing anything.
+  pull_request:
+    paths:
+      - .github/workflows/installer.yml
+      - packaging/**
+      - scripts/**
+      - Cargo.toml
+      - crates/hub-app/Cargo.toml
+      - crates/hub-app/build.rs
+      - crates/hub-app/assets/**
+  workflow_dispatch:
+
+# On main one run waits for the other, so that a release is never cut off halfway.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Only the release job may write, so build scripts never see a token that can publish.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # This repository uses SHA-256 commit hashes, see ci.yml.
+  GIT_DEFAULT_HASH: sha256
+  # Compiled into the hub; its own updater compares it with the newest release.
+  CREATIVE_HUB_BUILD: ${{ github.run_number }}
+
+jobs:
+  check:
+    # A pull request runs ci.yml by itself.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Build
+        run: |
+          cargo build --release --locked -p hub-app
+          echo "$CREATIVE_HUB_BUILD" > target/release/build.txt
+      - name: Setup
+        working-directory: crates/hub-app
+        run: |
+          rm -rf ../../target/packages
+          cargo packager --release
+      - name: Portable zip
+        # Only these two files: see NOTES.md, "What phase 5 must deliver".
+        run: |
+          mkdir out
+          7z a out/CreativeHub-portable.zip ./target/release/creative-hub.exe ./target/release/build.txt
+          7z l out/CreativeHub-portable.zip
+          cp target/packages/*.exe out/CreativeHub-setup.exe
+      - name: The setup installs where the hub expects it
+        shell: pwsh
+        run: |
+          Start-Process -Wait out/CreativeHub-setup.exe /S
+          $dir = "$env:LOCALAPPDATA\Creative Hub"
+          Get-ChildItem $dir
+          if (-not (Test-Path "$dir\creative-hub.exe")) { throw "no program in $dir" }
+          if (-not (Test-Path "$dir\uninstall.exe")) { throw "no uninstaller in $dir" }
+          if ((Get-Content "$dir\build.txt") -ne $env:CREATIVE_HUB_BUILD) { throw "wrong build.txt" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  linux:
+    # Ubuntu 22.04 (glibc 2.35): the packages run on Zorin 17, Ubuntu 22.04, Fedora 36 and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-packages
+      - name: Install Linux system libraries and package tools
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev rpm
+      - name: Build
+        run: cargo build --release --locked -p hub-app
+      - name: Packages
+        run: |
+          rm -rf target/packages
+          scripts/make-linux-packages.sh "$CREATIVE_HUB_BUILD"
+      - name: The .deb installs and the hub opens
+        run: |
+          sudo apt-get install -y ./target/packages/CreativeHub-linux-amd64.deb xvfb
+          test "$(cat /opt/creative-hub/build.txt)" = "$CREATIVE_HUB_BUILD"
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 60 xvfb-run -a creative-hub --demo --screenshot shot.png
+          test -s shot.png
+      - name: The .rpm installs on Fedora
+        run: |
+          docker run --rm -v "$PWD/target/packages:/p:ro" fedora:latest sh -c \
+            'dnf install -y --setopt=install_weak_deps=False /p/CreativeHub-linux-x86_64.rpm && rpm -q creative-hub && test -x /usr/bin/creative-hub'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: target/packages/*
+          if-no-files-found: error
+
+  release:
+    # All or nothing: no release without passing tests and every package.
+    needs: [check, windows, linux]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: all
+          merge-multiple: true
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n="$CREATIVE_HUB_BUILD"
+          builds() {
+            gh release list --limit 100 --json tagName --jq '.[].tagName' |
+              sed -n 's/^build-\([0-9][0-9]*\)$/\1/p' | sort -rn
+          }
+          # An older run that is started again must not offer users an older build.
+          newest="$(builds | sed -n 1p)"
+          latest=true
+          if [ "${newest:-0}" -gt "$n" ]; then latest=false; fi
+          # Left over from an earlier try of this run.
+          gh release delete "build-$n" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "build-$n" all/* --title "Creative Hub build $n" \
+            --notes "Built from $GITHUB_SHA" --target "$GITHUB_SHA" --latest="$latest"
+          # Keep the five newest builds.
+          builds | tail -n +6 | while read -r old; do
+            gh release delete "build-$old" --yes --cleanup-tag || echo "::warning::build-$old stays"
+          done
