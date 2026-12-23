@@ -139,7 +139,9 @@ mod tests {
         assert!(!ungine("/opt/ungine2/x"));
         // Soundify's package shares its folder with the whole system.
         let soundify = |path| blocks(AppId::Soundify, linux, "/usr/bin", process("x", path));
-        assert!(soundify("/usr/bin/soundify"));
+        // Joined as `blocking` does it: on Windows, where this test runs too, with a `\`.
+        let program = Path::new("/usr/bin").join("soundify");
+        assert!(soundify(program.to_str().unwrap()));
         assert!(!soundify("/usr/bin/bash"));
     }
 
