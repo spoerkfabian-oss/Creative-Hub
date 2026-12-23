@@ -34,7 +34,8 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 1. The UI never changes state: `view::hub_ui` returns `Action`s; `HubApp::execute` is the only
    place that acts on them.
 2. Everything slow runs on worker threads (`worker.rs`) and answers with a `Msg` over one
-   channel, then asks egui to repaint. The UI drains the channel every frame. A check sends
+   channel, then asks egui to repaint. The window drains the channel every frame, in
+   `App::logic`: eframe calls that also while the window is minimized, but not `App::ui`. A check sends
    `Msg::Local` then `Msg::Latest` per app.
 3. Requests only on start, on "Refresh" (disabled while a check runs) and once an hour while the
    window is open (GitHub allows 60 per hour without login). The hourly check asks only for the
@@ -52,11 +53,16 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 7. Portable copies: the new files are copied into `.creative-hub-update` inside the install
    folder, then exchanged by renaming. Replaced files are kept until the end; on an error, or at
    the next check after a crash, they are put back and added files removed. Files that are not in the archive stay.
+   If a folder inside the install folder is a link, the update is refused: it leads outside.
 8. A Windows folder without an uninstaller that was chosen with "Locate…" is a `ChosenFolder`: it
    could be the user's own build. Its card asks before the first update; the answer is saved and
    holds until another folder is chosen. The job itself refuses such a folder too.
 9. The package manager is found per app: the one that lists the app updates it. A fresh install
    uses the system's own (Debian-like only if dpkg lists `base-files`).
 10. Apps with `verified: false` are shown but never installed or updated.
-11. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+11. The hub itself is `catalog::HUB`, not in the catalog. `Computer::hub` is the running copy; only
+    its own folder is looked at. Its update is a normal job that runs while the hub runs; then the
+    new program is started and the window closes. If it does not start, the window stays open and
+    says so.
+12. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

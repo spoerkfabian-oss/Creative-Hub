@@ -17,6 +17,8 @@ pub enum AppId {
     Knowlify,
     /// System monitor.
     SysMon,
+    /// Creative Hub itself; not in [`catalog`].
+    Hub,
 }
 
 impl AppId {
@@ -30,6 +32,7 @@ impl AppId {
             AppId::Timesaver => "timesaver",
             AppId::Knowlify => "knowlify",
             AppId::SysMon => "sysmon",
+            AppId::Hub => "hub",
         }
     }
 }
@@ -359,6 +362,34 @@ static CATALOG: [AppInfo; 7] = [
     },
 ];
 
+/// Creative Hub itself, as its updater sees it. It has no install folders: only the running copy
+/// is updated, on Windows always file by file from the portable download, whatever way it was
+/// installed: a setup would have to run after the hub has closed, with nobody left to report a
+/// failure.
+pub static HUB: AppInfo = AppInfo {
+    id: AppId::Hub,
+    name: "Creative Hub",
+    repo: "spoerkfabian-oss/Creative-Hub",
+    description: "This launcher",
+    exe_windows: "creative-hub.exe",
+    exe_linux: "creative-hub",
+    dirs_windows: &[],
+    dirs_linux: &[],
+    linux_package_dir: "/opt/creative-hub",
+    linux_package: "creative-hub",
+    version_rule: VersionRule::Part(3),
+    setup_kind: SetupKind::PerUser,
+    assets: AssetPatterns {
+        setup: None,
+        portable: exact("CreativeHub-portable.zip"),
+        deb: exact("CreativeHub-linux-amd64.deb"),
+        rpm: exact("CreativeHub-linux-x86_64.rpm"),
+        tar_gz: exact("CreativeHub-linux-x86_64.tar.gz"),
+    },
+    hint: None,
+    verified: true,
+};
+
 /// All apps, in display order.
 pub fn catalog() -> &'static [AppInfo] {
     &CATALOG
@@ -422,6 +453,12 @@ mod tests {
             let planned = matches!(a.id, AppId::Timesaver | AppId::Knowlify | AppId::SysMon);
             assert_eq!(a.verified, !planned, "{}", a.name);
         }
+    }
+
+    #[test]
+    fn the_hub_is_not_one_of_its_apps() {
+        assert!(app(AppId::Hub).is_none());
+        assert!(catalog().iter().all(|a| a.repo != HUB.repo));
     }
 
     #[test]

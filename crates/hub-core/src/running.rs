@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{AppInfo, Platform};
+use crate::catalog::{AppId, AppInfo, Platform};
+use crate::swap::STAGE;
 
 /// A running program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,13 +53,18 @@ pub fn blocking<'p>(
     processes: &'p [Process],
 ) -> Option<&'p str> {
     let program = comparable(&dir.join(app.program(platform)), platform);
-    // In a folder shared by all programs only the app's own program counts.
+    // In a folder shared by all programs only the app's own program counts. The hub may lie
+    // beside anything (in Downloads), but a copy that was just replaced still runs from STAGE.
     let shared = platform == Platform::Linux && dir == Path::new("/usr/bin");
+    let (dir, shared) = match app.id {
+        AppId::Hub => (dir.join(STAGE), false),
+        _ => (dir.to_path_buf(), shared),
+    };
     let separator = match platform {
         Platform::Windows => '\\',
         Platform::Linux => '/',
     };
-    let mut folder = comparable(dir, platform);
+    let mut folder = comparable(&dir, platform);
     if !folder.ends_with(separator) {
         folder.push(separator);
     }
@@ -81,6 +87,7 @@ pub fn blocking<'p>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::HUB;
     use crate::catalog::{app, AppId};
 
     fn process(name: &str, program: &str) -> Process {
@@ -157,5 +164,21 @@ mod tests {
             blocking(musiton, Platform::Linux, dir, &list),
             Some("musiraw")
         );
+    }
+
+    #[test]
+    fn programs_beside_the_hub_do_not_block_it() {
+        let blocks = |program: &str| {
+            let processes = [Process {
+                name: "x.exe".to_owned(),
+                program: Some(program.into()),
+            }];
+            let dir = Path::new(r"C:\Downloads");
+            blocking(&HUB, Platform::Windows, dir, &processes).is_some()
+        };
+        assert!(!blocks(r"C:\Downloads\other.exe"));
+        assert!(blocks(
+            r"C:\Downloads\.creative-hub-update\old\creative-hub.exe"
+        ));
     }
 }

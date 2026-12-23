@@ -3,6 +3,9 @@
 //! `--demo` shows stored release answers and made-up installs (no network);
 //! `--screenshot <file.png>` saves the first complete frame and quits.
 
+// No console window beside the hub on Windows; a debug build keeps it for messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -57,7 +60,8 @@ fn demo_services() -> anyhow::Result<Services> {
     let root = hub_app::demo::default_root().context("no folder for the demo")?;
     let env = hub_app::demo::prepare(&root)
         .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
-    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"));
+    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"))
+        .with_hub(Some(hub_app::demo::own_copy(&root)));
     Ok(Services {
         source: Arc::new(MockSource::demo()),
         computer: Arc::new(computer),
@@ -77,7 +81,25 @@ fn folder_dialog() -> FolderPicker {
     })
 }
 
+/// Shows why the hub could not start: without a console nobody would see it otherwise.
+fn show_problem(problem: &anyhow::Error) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Creative Hub")
+        .set_description(format!("Creative Hub could not start: {problem:#}"))
+        .show();
+}
+
 fn main() -> anyhow::Result<()> {
+    let result = run();
+    if let (Err(problem), false) = (&result, cfg!(debug_assertions)) {
+        show_problem(problem);
+    }
+    result
+}
+
+/// Opens the window and waits until it is closed.
+fn run() -> anyhow::Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
     let services = if args.demo {
         demo_services()?

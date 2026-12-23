@@ -8,7 +8,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The staging folder inside the install folder.
-const STAGE: &str = ".creative-hub-update";
+pub(crate) const STAGE: &str = ".creative-hub-update";
+
+/// The file in the staging folder that says that all new files are in place.
+const FINISHED: &str = "finished";
 
 /// Why files were not replaced.
 #[derive(Debug, thiserror::Error)]
@@ -47,21 +50,38 @@ fn make_parent(file: &Path) -> io::Result<()> {
     }
 }
 
+/// An error if a folder between `dir` and its `file` is a link (or a Windows junction): the
+/// files behind it lie outside the install folder.
+fn refuse_links(dir: &Path, file: &Path) -> io::Result<()> {
+    for folder in file.ancestors().skip(1) {
+        // `dir` itself, the last one, may be a link: the user chose it.
+        if !folder.as_os_str().is_empty() && dir.join(folder).is_symlink() {
+            return Err(io::Error::other(format!(
+                "{} is a link to another folder",
+                folder.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Puts every file of `new` into `dir`, replacing files of the same name. Other files in
-/// `dir` stay.
-pub fn replace_files(new: &Path, dir: &Path) -> Result<(), SwapError> {
+/// `dir` stay. `program` is exchanged last, so that until then the old program still starts.
+pub fn replace_files(new: &Path, dir: &Path, program: &str) -> Result<(), SwapError> {
     recover(dir).map_err(SwapError::Mixed)?;
-    exchange(new, dir, &dir.join(STAGE)).map_err(|e| match recover(dir) {
+    exchange(new, dir, &dir.join(STAGE), Path::new(program)).map_err(|e| match recover(dir) {
         Ok(()) => SwapError::Undone(e),
         Err(e) => SwapError::Mixed(e),
     })
 }
 
 /// The exchange of [`replace_files`]; an error leaves the work to [`recover`].
-fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
-    let files = files_in(new)?;
+fn exchange(new: &Path, dir: &Path, stage: &Path, program: &Path) -> io::Result<()> {
+    let mut files = files_in(new)?;
+    files.sort_by_key(|f| f == program);
     let (staged, old, added) = (stage.join("new"), stage.join("old"), stage.join("added"));
     for file in &files {
+        refuse_links(dir, file)?;
         let to = staged.join(file);
         make_parent(&to)?;
         std::fs::copy(new.join(file), to)?;
@@ -89,11 +109,23 @@ fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
         make_parent(&place)?;
         std::fs::rename(staged.join(file), &place)?;
     }
-    // From here on the new files count: without `old`, `recover` only cleans up.
-    std::fs::rename(&old, stage.join("done"))?;
-    // Leftovers are removed by the next `recover` if this fails.
-    let _ = std::fs::remove_dir_all(stage);
+    // From here on `recover` only cleans up. It does so later if this fails: Windows does not
+    // delete a program that still runs.
+    std::fs::write(stage.join(FINISHED), b"")?;
+    let _ = clean_up(stage);
     Ok(())
+}
+
+/// Removes the staging folder, the mark [`FINISHED`] last: without it, what is left would look
+/// like an exchange that was stopped midway.
+fn clean_up(stage: &Path) -> io::Result<()> {
+    for part in ["new", "added", "old"] {
+        match std::fs::remove_dir_all(stage.join(part)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    std::fs::remove_dir_all(stage)
 }
 
 /// Puts back the files of an exchange that was stopped midway and removes its leftovers.
@@ -103,7 +135,10 @@ pub fn recover(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     let (old, added) = (stage.join("old"), stage.join("added"));
-    // Without `old` no file was moved yet, or all were.
+    if stage.join(FINISHED).is_file() {
+        return clean_up(&stage);
+    }
+    // Without `old` no file was moved yet.
     if old.is_dir() {
         if added.is_dir() {
             // Left behind, a new `build.txt` would make the old program look updated.
@@ -143,7 +178,7 @@ mod tests {
         put(new.join("data/sub/a"), "2");
         put(dir.join("App.exe"), "1");
         put(dir.join("my song.musiton"), "mine");
-        replace_files(&new, &dir).unwrap();
+        replace_files(&new, &dir, "App.exe").unwrap();
         assert_eq!(read(dir.join("App.exe")), "2");
         assert_eq!(read(dir.join("data/sub/a")), "2");
         assert_eq!(read(dir.join("my song.musiton")), "mine");
@@ -162,13 +197,86 @@ mod tests {
         // A file where the update needs a folder.
         put(dir.join("c"), "1");
         assert!(matches!(
-            replace_files(&new, &dir),
+            replace_files(&new, &dir, "App.exe"),
             Err(SwapError::Undone(_))
         ));
         assert!(!dir.join("build.txt").exists());
         for name in ["a", "b", "c"] {
             assert_eq!(read(dir.join(name)), "1", "{name}");
         }
+        assert!(!dir.join(STAGE).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_behind_a_linked_folder_are_not_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, dir) = (tmp.path().join("new"), tmp.path().join("app"));
+        let outside = tmp.path().join("outside");
+        put(new.join("App.exe"), "2");
+        put(new.join("data/sub/a"), "2");
+        put(dir.join("App.exe"), "1");
+        put(outside.join("sub/a"), "mine");
+        std::os::unix::fs::symlink(&outside, dir.join("data")).unwrap();
+        assert!(matches!(
+            replace_files(&new, &dir, "App.exe"),
+            Err(SwapError::Undone(_))
+        ));
+        assert_eq!(read(outside.join("sub/a")), "mine");
+        assert_eq!(read(dir.join("App.exe")), "1");
+        assert!(!dir.join(STAGE).exists());
+    }
+
+    #[test]
+    fn the_program_goes_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, dir) = (tmp.path().join("new"), tmp.path().join("app"));
+        for name in ["App.exe", "a", "z/x"] {
+            put(new.join(name), "2");
+        }
+        put(dir.join("App.exe"), "1");
+        // A file where the update needs a folder: the exchange fails at `z/x`.
+        put(dir.join("z"), "1");
+        let stage = dir.join(STAGE);
+        assert!(exchange(&new, &dir, &stage, Path::new("App.exe")).is_err());
+        assert_eq!(read(dir.join("App.exe")), "1");
+        assert!(stage.join("new/App.exe").exists());
+    }
+
+    #[test]
+    fn a_vanished_new_program_brings_the_old_one_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        put(dir.join(STAGE).join("old/App.exe"), "1");
+        std::fs::create_dir_all(dir.join(STAGE).join("new")).unwrap();
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("App.exe")), "1");
+    }
+
+    #[test]
+    fn an_interrupted_rollback_goes_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        put(dir.join("App.exe"), "1");
+        put(dir.join("z.dll"), "2");
+        put(dir.join(STAGE).join("old/z.dll"), "1");
+        std::fs::create_dir_all(dir.join(STAGE).join("new")).unwrap();
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("z.dll")), "1");
+        assert!(!dir.join(STAGE).exists());
+    }
+
+    #[test]
+    fn an_old_program_left_behind_is_cleaned_up_later() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        put(dir.join("App.exe"), "2");
+        put(dir.join(STAGE).join("old/App.exe"), "1");
+        // Its successor was deleted since; that does not undo the update.
+        put(dir.join(STAGE).join("old/README.md"), "1");
+        put(dir.join(STAGE).join(FINISHED), "");
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("App.exe")), "2");
         assert!(!dir.join(STAGE).exists());
     }
 
@@ -197,7 +305,8 @@ mod tests {
         let dir = tmp.path();
         put(dir.join("a"), "2");
         put(dir.join("build.txt"), "2");
-        put(dir.join(STAGE).join("done/a"), "1");
+        put(dir.join(STAGE).join("old/a"), "1");
+        put(dir.join(STAGE).join(FINISHED), "");
         put(dir.join(STAGE).join("added/build.txt"), "");
         recover(dir).unwrap();
         assert_eq!(read(dir.join("a")), "2");
