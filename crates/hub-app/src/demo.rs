@@ -5,12 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hub_core::catalog::{catalog, AppInfo, DirTemplate, Platform};
+use hub_core::catalog::{catalog, AppInfo, DirTemplate, Platform, HUB};
 use hub_core::install::{candidate_dirs, Env, Installed, PackageSystem};
 use hub_core::package::PackageError;
 use hub_core::release::Release;
 
-use crate::computer::Computer;
+use crate::computer::{Computer, OwnCopy};
 use crate::job::{Installer, JobError, Progress};
 
 /// Steps of a made-up download.
@@ -71,6 +71,15 @@ pub fn chosen_folder(root: &Path, app: &AppInfo) -> PathBuf {
     chosen.join(app.name)
 }
 
+/// The made-up old copy of the hub itself.
+pub fn own_copy(root: &Path) -> OwnCopy {
+    let dir = root.join("LocalAppData").join(HUB.name);
+    OwnCopy {
+        program: dir.join(HUB.exe_windows),
+        build: 1,
+    }
+}
+
 /// Builds the fake install folders under `root` (removing earlier ones) and returns the
 /// computer they belong to. By catalog order, apps are installed with an old build, installed
 /// without `build.txt`, or not installed; apps without a portable download as Setup installs.
@@ -101,6 +110,7 @@ pub fn prepare(root: &Path) -> io::Result<Env> {
             std::fs::write(base.join("uninstall.exe"), b"")?;
         }
     }
+    install(&local_app_data.join(HUB.name), HUB.exe_windows)?;
     for app in catalog() {
         let chosen = chosen_folder(root, app);
         install(&chosen, app.exe_windows)?;

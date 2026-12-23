@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
-use hub_core::catalog::{AppInfo, Platform};
+use hub_core::catalog::{AppId, AppInfo, Platform};
 use hub_core::command::{linux_package, problem, setup, CommandLine};
 use hub_core::install::{Fingerprint, InstallKind, Installed, Record};
 use hub_core::package::{check_address, unpack, verify, PackageError};
@@ -167,6 +167,9 @@ fn check_closed(
         found = found.or_else(|| blocking_setup(app, &processes));
     }
     match found {
+        Some(_) if app.id == AppId::Hub => Err(JobError::Other(
+            "Please close the other Creative Hub window first, then try again".to_owned(),
+        )),
         Some(name) => Err(JobError::Running(name.to_owned())),
         None => Ok(()),
     }
@@ -193,7 +196,9 @@ fn checksum(
         .ok_or_else(|| JobError::Other("The release has no checksum, so it is not used".to_owned()))
 }
 
-/// Installs or updates `app` with `release`: the whole job.
+/// Installs or updates `app` with `release`: the whole job. The hub itself can be updated while
+/// it runs: Windows lets the file of a running program be moved, and Linux package managers
+/// replace it.
 pub fn install(
     system: &dyn System,
     computer: &Computer,
@@ -263,15 +268,13 @@ fn install_in(
         Installed::NotInstalled => (None, None),
     };
     if let (Some(InstallKind::Portable), Some(dir)) = (kind, dir) {
-        let new = unpack(
-            &file,
-            &work.join("files"),
-            app.program(computer.env.platform),
-        )?;
+        let program = app.program(computer.env.platform);
+        let new = unpack(&file, &work.join("files"), program)?;
         // The download took a while: the user may have started the app meanwhile.
         check_closed(system, computer, app, before)?;
         progress.begin_install(false)?;
-        replace_files(&new, dir).map_err(|e| JobError::Other(format!("Update failed: {e}")))?;
+        replace_files(&new, dir, program)
+            .map_err(|e| JobError::Other(format!("Update failed: {e}")))?;
     } else {
         let command = match computer.env.platform {
             Platform::Windows => Some(setup(app.setup_kind, &file, dir, &system_root())),
@@ -351,12 +354,13 @@ mod tests {
     use std::io::Write;
     use std::sync::Mutex;
 
-    use hub_core::catalog::{app, AppId};
+    use hub_core::catalog::{app, AppId, HUB};
     use hub_core::install::{Env, PackageSystem};
     use hub_core::release::ReleaseVersion;
     use sha2::{Digest, Sha256};
 
     use super::*;
+    use crate::computer::OwnCopy;
 
     /// A made-up system: `file` is what every download gives.
     #[derive(Default)]
@@ -695,6 +699,51 @@ mod tests {
             .install(&fake(Some(0)), &release(b"setup"))
             .unwrap_err();
         assert!(error.contains("build 41 is still"), "{error}");
+    }
+
+    /// Runs a Windows update of the hub `running` (a file name) in a folder of its own, which
+    /// also holds the uninstaller of something else; gives the folder too.
+    fn update_hub(running: &str, fake: &Fake) -> (Result<(), JobError>, String, bool) {
+        let mut bench = Bench::new();
+        let dir = bench.tmp.path().join("Downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("creative-hub.exe"), "old").unwrap();
+        std::fs::write(dir.join("uninstall.exe"), "").unwrap();
+        let hub = OwnCopy {
+            program: dir.join(running),
+            build: 11,
+        };
+        bench.computer = bench.computer.with_hub(Some(hub));
+        let mut release = release(&fake.file);
+        for asset in &mut release.assets {
+            asset.name = asset.name.replace("Musiton", "CreativeHub");
+            asset.url = asset.url.replace("/Musiton/", "/Creative-Hub/");
+        }
+        let result = install(fake, &bench.computer, &HUB, &release, &bench.progress);
+        let program = std::fs::read_to_string(dir.join("creative-hub.exe")).unwrap();
+        (result, program, fake.commands.lock().unwrap().is_empty())
+    }
+
+    #[test]
+    fn the_hub_replaces_its_own_files_without_a_setup() {
+        let fake = Fake {
+            file: zip_of(&[("creative-hub.exe", "new"), ("build.txt", "42")]),
+            ..Fake::default()
+        };
+        let (result, program, no_setup) = update_hub("creative-hub.exe", &fake);
+        result.unwrap();
+        assert_eq!((program.as_str(), no_setup), ("new", true));
+    }
+
+    #[test]
+    fn a_renamed_hub_is_left_alone() {
+        let fake = Fake {
+            file: zip_of(&[("creative-hub.exe", "new"), ("build.txt", "42")]),
+            ..Fake::default()
+        };
+        let (result, program, no_setup) = update_hub("creative-hub (1).exe", &fake);
+        assert!(result.is_err());
+        assert_eq!((program.as_str(), no_setup), ("old", true));
     }
 
     #[test]

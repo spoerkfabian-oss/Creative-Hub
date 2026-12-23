@@ -12,7 +12,7 @@ is open, the hub looks for new builds every hour.
 
 Every download is checked against its SHA-256 before it is used, and an app that is running is
 never replaced. Timesaver, Knowlify and SysMon have no releases yet, so the hub does not install
-them yet. "Update all" updates one app after the other; if one fails, the others go on. It leaves out
+them yet. When a newer hub is out, a line at the top offers "Update the hub". "Update all" updates one app after the other; if one fails, the others go on. It leaves out
 apps whose installed build is unknown and folders the hub has to ask about first. What is
 planned: [ROADMAP.md](ROADMAP.md).
 

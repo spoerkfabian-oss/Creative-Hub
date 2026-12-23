@@ -4,14 +4,16 @@ use std::path::Path;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use hub_core::catalog::{catalog, AppId, Platform};
+use hub_core::catalog::{catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, Progress, Stage};
-use crate::view::{hub_ui, Action, AppCard, JobView, Jobs};
-use crate::worker::{check_releases, install, locate, refresh, start, FolderPicker, Msg, Reply};
+use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs};
+use crate::worker::{
+    check_releases, install, locate, refresh, start, update_hub, FolderPicker, Msg, Reply,
+};
 
 /// Shown when the window is closed while files are being replaced.
 const NOT_NOW: &str = "Creative Hub can be closed as soon as the installation is finished";
@@ -45,11 +47,15 @@ pub struct Services {
 /// The launcher window's state.
 pub struct HubApp {
     cards: Vec<AppCard>,
+    /// The hub itself, if it can update itself.
+    own: Option<AppCard>,
     services: Services,
     reply: Reply,
     rx: mpsc::Receiver<Msg>,
     job: Option<(AppId, Arc<Progress>)>,
     batch: Option<Batch>,
+    /// The updated hub has started; this one only closes.
+    closing: bool,
     notice: Option<String>,
     /// When to ask for new releases again, on egui's clock.
     next_check: f64,
@@ -100,11 +106,17 @@ impl HubApp {
         );
         HubApp {
             cards: catalog().iter().map(AppCard::checking).collect(),
+            own: services
+                .computer
+                .hub
+                .as_ref()
+                .map(|_| AppCard::checking(&HUB)),
             services,
             reply,
             rx,
             job: None,
             batch: None,
+            closing: false,
             notice: None,
             next_check: CHECK_INTERVAL,
             screenshot: None,
@@ -121,9 +133,12 @@ impl HubApp {
         self
     }
 
-    /// The card of `id`.
+    /// The card of `id`; the hub has one too, drawn as a line at the top.
     fn card(&mut self, id: AppId) -> Option<&mut AppCard> {
-        self.cards.iter_mut().find(|c| c.info.id == id)
+        self.cards
+            .iter_mut()
+            .chain(&mut self.own)
+            .find(|c| c.info.id == id)
     }
 
     /// Puts the background results that arrived into the cards.
@@ -134,6 +149,7 @@ impl HubApp {
                 | Msg::Latest(id, _)
                 | Msg::JobDone(id, _)
                 | Msg::Problem(id, _) => *id,
+                Msg::HubUpdated => AppId::Hub,
             };
             let Some(card) = self.card(id) else {
                 continue;
@@ -152,6 +168,13 @@ impl HubApp {
                     let updated = result.is_ok();
                     card.message = result.err().map(|e| e.to_string());
                     self.job_ended(updated);
+                }
+                Msg::HubUpdated => {
+                    // Without a job nothing holds the window open.
+                    self.job = None;
+                    self.closing = true;
+                    let close = egui::ViewportCommand::Close;
+                    self.reply.ctx.send_viewport_cmd(close);
                 }
                 Msg::Problem(_, text) => card.message = Some(text),
             }
@@ -229,6 +252,9 @@ impl HubApp {
 
     /// Does what the user asked for. The only place that acts on [`Action`]s.
     pub fn execute(&mut self, action: Action) {
+        if self.closing {
+            return;
+        }
         match action {
             Action::Refresh => self.refresh(),
             Action::Install(id) => self.start_job(id),
@@ -263,7 +289,7 @@ impl HubApp {
         if self.job.is_some() {
             return;
         }
-        for card in &mut self.cards {
+        for card in self.cards.iter_mut().chain(&mut self.own) {
             card.installed = None;
             card.latest = None;
             card.message = None;
@@ -281,7 +307,12 @@ impl HubApp {
     fn check_hourly(&mut self, now: f64) {
         if now >= self.next_check {
             self.next_check = now + CHECK_INTERVAL;
-            check_releases(self.services.source.clone(), self.reply.clone());
+            let services = &self.services;
+            check_releases(
+                services.source.clone(),
+                &services.computer,
+                self.reply.clone(),
+            );
         }
     }
 
@@ -306,7 +337,11 @@ impl HubApp {
         let progress = Arc::new(Progress::default());
         self.job = Some((id, progress.clone()));
         let (installer, computer) = (services.installer, services.computer);
-        install(installer, computer, info, release, progress, agreed, reply);
+        if id == AppId::Hub {
+            update_hub(installer, computer, release, progress, reply);
+        } else {
+            install(installer, computer, info, release, progress, agreed, reply);
+        }
     }
 
     /// Starts the installed app `id`.
@@ -394,6 +429,7 @@ impl HubApp {
         let ready = self
             .cards
             .iter()
+            .chain(&self.own)
             .all(|c| c.installed.is_some() && c.latest.is_some());
         let Some(shot) = &mut self.screenshot else {
             return;
@@ -429,7 +465,20 @@ impl eframe::App for HubApp {
                 ui.label(notice);
             });
         }
-        let actions = egui::CentralPanel::default_margins()
+        let mut actions = Vec::new();
+        if let (Some(own), Some(hub)) = (&self.own, &self.services.computer.hub) {
+            let jobs = Jobs {
+                running: self.job_view(),
+                waiting: self.waiting(),
+            };
+            if hub_has_news(own, hub.build, jobs) {
+                let env = &self.services.computer.env;
+                actions = egui::Panel::top("hub update")
+                    .show(ui, |ui| hub_update_ui(ui, own, hub.build, env, jobs))
+                    .inner;
+            }
+        }
+        let more = egui::CentralPanel::default_margins()
             .show(ui, |ui| {
                 let jobs = Jobs {
                     running: self.job_view(),
@@ -438,6 +487,7 @@ impl eframe::App for HubApp {
                 hub_ui(ui, &self.cards, &self.services.computer.env, jobs)
             })
             .inner;
+        actions.extend(more);
         for action in actions {
             self.execute(action);
         }
@@ -452,6 +502,7 @@ mod tests {
     use hub_core::release::Release;
 
     use super::*;
+    use crate::computer::OwnCopy;
     use crate::job::JobError;
     use crate::view::tests::{env, portable, release, APP};
 
@@ -468,15 +519,21 @@ mod tests {
         fn install(
             &self,
             _: &Computer,
-            _: &'static AppInfo,
+            app: &'static AppInfo,
             _: &Release,
             progress: &Progress,
         ) -> Result<(), JobError> {
             progress.begin_install(false)?;
+            if app.id == AppId::Hub {
+                return Ok(());
+            }
             Err(JobError::Running("Musiton.exe".to_owned()))
         }
 
-        fn start(&self, _: &Path) -> std::io::Result<()> {
+        fn start(&self, program: &Path) -> std::io::Result<()> {
+            if program.ends_with("creative-hub.exe") {
+                return Ok(());
+            }
             Err(std::io::Error::other("no"))
         }
     }
@@ -682,6 +739,66 @@ mod tests {
             .viewport_commands
             .remove(&egui::ViewportId::ROOT)
             .unwrap_or_default()
+    }
+
+    /// [`app`] in the hub `program` of build 41 while 42 is out.
+    fn app_with_hub(tmp: &tempfile::TempDir, program: &str) -> HubApp {
+        let mut app = app(tmp);
+        let hub = OwnCopy {
+            program: tmp.path().join(program),
+            build: 41,
+        };
+        let settings = tmp.path().join("settings.json");
+        let computer = Computer::new(env(), None, settings).with_hub(Some(hub));
+        app.services.computer = Arc::new(computer);
+        app.own = Some(AppCard {
+            info: &HUB,
+            installed: Some(portable(Some(41))),
+            latest: Some(Ok(release(Some(42), None))),
+            message: None,
+            asking: false,
+        });
+        app
+    }
+
+    #[test]
+    fn the_window_closes_after_the_hub_was_updated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_hub(&tmp, "creative-hub.exe");
+        app.execute(Action::Update(AppId::Hub));
+        // No app is installed meanwhile.
+        app.execute(Action::Update(AppId::Musiton));
+        assert_eq!(app.job_view().map(|j| j.id), Some(AppId::Hub));
+        let msg = app.rx.recv().unwrap();
+        assert!(matches!(msg, Msg::HubUpdated));
+        app.reply.tx.send(msg).unwrap();
+        // The closing window is not held open.
+        let commands = minimized_round(&mut app, true);
+        assert!(app.job.is_none());
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(commands.contains(&egui::ViewportCommand::Close));
+        app.execute(Action::Update(AppId::Musiton));
+        assert!(app.job.is_none(), "nothing starts in a closing window");
+    }
+
+    #[test]
+    fn a_hub_that_does_not_start_again_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_hub(&tmp, "broken.exe");
+        app.execute(Action::Update(AppId::Hub));
+        while app.job.is_some() {
+            take_next(&mut app);
+        }
+        let message = app.own.unwrap().message.unwrap();
+        assert!(message.contains("could not start again"), "{message}");
+    }
+
+    #[test]
+    fn update_all_leaves_the_hub_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_hub(&tmp, "creative-hub.exe");
+        app.execute(Action::UpdateAll);
+        assert_eq!(order(&app), (Some(AppId::Musiton), &[][..]));
     }
 
     #[test]

@@ -57,7 +57,8 @@ fn demo_services() -> anyhow::Result<Services> {
     let root = hub_app::demo::default_root().context("no folder for the demo")?;
     let env = hub_app::demo::prepare(&root)
         .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
-    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"));
+    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"))
+        .with_hub(Some(hub_app::demo::own_copy(&root)));
     Ok(Services {
         source: Arc::new(MockSource::demo()),
         computer: Arc::new(computer),

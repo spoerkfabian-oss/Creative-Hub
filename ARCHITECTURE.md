@@ -60,5 +60,9 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 9. The package manager is found per app: the one that lists the app updates it. A fresh install
    uses the system's own (Debian-like only if dpkg lists `base-files`).
 10. Apps with `verified: false` are shown but never installed or updated.
-11. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+11. The hub itself is `catalog::HUB`, not in the catalog. `Computer::hub` is the running copy; only
+    its own folder is looked at. Its update is a normal job that runs while the hub runs; then the
+    new program is started and the window closes. If it does not start, the window stays open and
+    says so.
+12. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

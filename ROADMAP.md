@@ -36,7 +36,9 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] One app after the other, progress on each card; one failure does not stop the rest
 
 ## Phase 4 – Hub self-updater
-- [ ] The hub updates itself like Musiton does
+- [x] A line at the top offers a newer hub; one click updates it, closes the window and starts the new one
+- [x] A copy that is renamed, unpacked by hand or built by hand is never replaced
+- [ ] Tried with two published hub builds (needs phase 5): Windows setup and portable, one `.deb`, one `.rpm`
 
 ## Phase 5 – Installer workflows
 - [ ] `CreativeHub-setup.exe`, `CreativeHub-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`; `build.txt` next to the program

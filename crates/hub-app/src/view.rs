@@ -176,6 +176,65 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
     actions
 }
 
+/// The installed build of the hub if it is newer than the running `build`.
+fn waits_for_restart(own: &AppCard, build: u64) -> Option<u64> {
+    match own.installed {
+        Some(Installed::Installed { build: Some(b), .. }) if b > build => Some(b),
+        _ => None,
+    }
+}
+
+/// Whether the window shows something about the hub's own update; `build`: the running one.
+pub fn hub_has_news(own: &AppCard, build: u64, jobs: Jobs<'_>) -> bool {
+    own.message.is_some()
+        || waits_for_restart(own, build).is_some()
+        || own.status() == Some(Status::UpdateAvailable)
+        || jobs.running.is_some_and(|job| job.id == own.info.id)
+}
+
+/// The line about a newer build of the hub itself; `build`: the running one.
+pub fn hub_update_ui(
+    ui: &mut egui::Ui,
+    own: &AppCard,
+    build: u64,
+    env: &Env,
+    jobs: Jobs<'_>,
+) -> Vec<Action> {
+    let mut actions = Vec::new();
+    if let Some(ready) = waits_for_restart(own, build) {
+        ui.label(format!(
+            "Creative Hub build {ready} is installed: close this window and start it again"
+        ));
+    }
+    ui.horizontal(|ui| {
+        let newest = own.release().and_then(|r| r.version.build);
+        if let (Some(newest), Some(Status::UpdateAvailable)) = (newest, own.status()) {
+            ui.label(format!(
+                "Creative Hub build {newest} is out (you have build {build})"
+            ));
+        }
+        match jobs.running {
+            Some(job) if job.id == own.info.id => job_ui(ui, job, &mut actions),
+            running if own.status() == Some(Status::UpdateAvailable) => {
+                if !own.can_update(env) {
+                    ui.weak("Installed by hand – update it yourself");
+                } else if ui
+                    .add_enabled(running.is_none(), egui::Button::new("Update the hub"))
+                    .on_hover_text("Creative Hub closes and starts again")
+                    .clicked()
+                {
+                    actions.push(Action::Update(own.info.id));
+                }
+            }
+            _ => {}
+        }
+    });
+    if let Some(message) = &own.message {
+        ui.colored_label(ui.visuals().warn_fg_color, message);
+    }
+    actions
+}
+
 /// One app's card.
 fn card_ui(
     ui: &mut egui::Ui,
@@ -362,7 +421,7 @@ pub(crate) mod tests {
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
     use hub_core::catalog::{
-        AssetPattern, AssetPatterns, DirTemplate, Platform, SetupKind, VersionRule,
+        AssetPattern, AssetPatterns, DirTemplate, Platform, SetupKind, VersionRule, HUB,
     };
     use hub_core::install::PackageSystem;
     use hub_core::release::ReleaseVersion;
@@ -751,5 +810,101 @@ pub(crate) mod tests {
         let harness = run(vec![card], Some("Locate…"));
         assert_eq!(harness.state(), &vec![Action::Locate(AppId::Musiton)]);
         harness.get_by_label("Cancelled");
+    }
+
+    /// Draws the hub's own line for a hub of build 41; clicks `click`, if given.
+    fn run_own(
+        own: AppCard,
+        job: Option<Stage>,
+        click: Option<&str>,
+    ) -> Harness<'static, Vec<Action>> {
+        let running = job.map(|stage| JobView {
+            id: AppId::Hub,
+            stage,
+            bytes: (1, 2),
+            prompt: false,
+        });
+        let jobs = Jobs {
+            running,
+            waiting: &[],
+        };
+        assert!(hub_has_news(&own, 41, jobs));
+        let env = env();
+        let mut harness = Harness::new_ui_state(
+            move |ui, actions: &mut Vec<Action>| {
+                actions.extend(hub_update_ui(ui, &own, 41, &env, jobs));
+            },
+            Vec::new(),
+        );
+        if let Some(label) = click {
+            harness.get_by_label(label).click();
+        }
+        harness.run_steps(3);
+        harness
+    }
+
+    /// The hub's own card.
+    fn own(installed: Installed, latest: Result<Release, FetchError>) -> AppCard {
+        AppCard {
+            info: &HUB,
+            ..card(Some(installed), Some(latest))
+        }
+    }
+
+    /// Creative Hub build 42.
+    fn hub_release() -> Release {
+        Release {
+            assets: vec![asset("CreativeHub-portable.zip")],
+            ..release(Some(42), None)
+        }
+    }
+
+    #[test]
+    fn a_newer_hub_is_offered() {
+        let own = own(portable(Some(41)), Ok(hub_release()));
+        let harness = run_own(own.clone(), None, Some("Update the hub"));
+        assert_eq!(harness.state(), &[Action::Update(AppId::Hub)]);
+        harness.get_by_label("Creative Hub build 42 is out (you have build 41)");
+        // Only a download can be stopped.
+        let loading = run_own(own.clone(), Some(Stage::Downloading), Some("Cancel"));
+        assert_eq!(loading.state(), &[Action::Cancel(AppId::Hub)]);
+        let installing = run_own(own, Some(Stage::Installing), None);
+        assert!(installing.query_by_label("Cancel").is_none());
+    }
+
+    #[test]
+    fn a_hub_installed_by_hand_is_only_told() {
+        let unmanaged = Installed::Installed {
+            dir: PathBuf::from("/home/me/hub"),
+            build: Some(41),
+            kind: InstallKind::Unmanaged,
+        };
+        let harness = run_own(own(unmanaged, Ok(hub_release())), None, None);
+        harness.get_by_label("Installed by hand – update it yourself");
+        assert!(harness.query_by_label("Update the hub").is_none());
+    }
+
+    #[test]
+    fn an_updated_hub_asks_for_a_restart() {
+        let harness = run_own(own(portable(Some(42)), Ok(hub_release())), None, None);
+        harness.get_by_label(
+            "Creative Hub build 42 is installed: close this window and start it again",
+        );
+        assert!(harness.query_by_label("Update the hub").is_none());
+    }
+
+    #[test]
+    fn without_a_newer_hub_there_is_no_line() {
+        for latest in [
+            Err(FetchError::NoRelease),
+            Ok(release(Some(41), None)),
+            Ok(release(None, None)),
+        ] {
+            assert!(!hub_has_news(
+                &own(portable(Some(41)), latest),
+                41,
+                Jobs::default()
+            ));
+        }
     }
 }

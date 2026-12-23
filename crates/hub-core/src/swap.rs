@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The staging folder inside the install folder.
-const STAGE: &str = ".creative-hub-update";
+pub(crate) const STAGE: &str = ".creative-hub-update";
 
 /// Why files were not replaced.
 #[derive(Debug, thiserror::Error)]
@@ -63,18 +63,19 @@ fn refuse_links(dir: &Path, file: &Path) -> io::Result<()> {
 }
 
 /// Puts every file of `new` into `dir`, replacing files of the same name. Other files in
-/// `dir` stay.
-pub fn replace_files(new: &Path, dir: &Path) -> Result<(), SwapError> {
+/// `dir` stay. `program` is exchanged last, so that until then the old program still starts.
+pub fn replace_files(new: &Path, dir: &Path, program: &str) -> Result<(), SwapError> {
     recover(dir).map_err(SwapError::Mixed)?;
-    exchange(new, dir, &dir.join(STAGE)).map_err(|e| match recover(dir) {
+    exchange(new, dir, &dir.join(STAGE), Path::new(program)).map_err(|e| match recover(dir) {
         Ok(()) => SwapError::Undone(e),
         Err(e) => SwapError::Mixed(e),
     })
 }
 
 /// The exchange of [`replace_files`]; an error leaves the work to [`recover`].
-fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
-    let files = files_in(new)?;
+fn exchange(new: &Path, dir: &Path, stage: &Path, program: &Path) -> io::Result<()> {
+    let mut files = files_in(new)?;
+    files.sort_by_key(|f| f == program);
     let (staged, old, added) = (stage.join("new"), stage.join("old"), stage.join("added"));
     for file in &files {
         refuse_links(dir, file)?;
@@ -105,11 +106,17 @@ fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
         make_parent(&place)?;
         std::fs::rename(staged.join(file), &place)?;
     }
-    // From here on the new files count: without `old`, `recover` only cleans up.
-    std::fs::rename(&old, stage.join("done"))?;
-    // Leftovers are removed by the next `recover` if this fails.
+    // Every staged file is in its place, so from here on `recover` only cleans up. It does so
+    // later if this fails: Windows does not delete a program that still runs.
     let _ = std::fs::remove_dir_all(stage);
     Ok(())
+}
+
+/// Whether every new file is in its place. A staged file can also vanish without being moved (a
+/// virus scanner takes it away), so each old file must have its successor.
+fn finished(dir: &Path, new: &Path, old: &Path) -> io::Result<bool> {
+    let waiting = new.is_dir() && !files_in(new)?.is_empty();
+    Ok(!waiting && files_in(old)?.iter().all(|f| dir.join(f).is_file()))
 }
 
 /// Puts back the files of an exchange that was stopped midway and removes its leftovers.
@@ -119,8 +126,9 @@ pub fn recover(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     let (old, added) = (stage.join("old"), stage.join("added"));
-    // Without `old` no file was moved yet, or all were.
-    if old.is_dir() {
+    let new = stage.join("new");
+    // Without `old` no file was moved yet.
+    if old.is_dir() && !finished(dir, &new, &old)? {
         if added.is_dir() {
             // Left behind, a new `build.txt` would make the old program look updated.
             for file in files_in(&added)? {
@@ -159,7 +167,7 @@ mod tests {
         put(new.join("data/sub/a"), "2");
         put(dir.join("App.exe"), "1");
         put(dir.join("my song.musiton"), "mine");
-        replace_files(&new, &dir).unwrap();
+        replace_files(&new, &dir, "App.exe").unwrap();
         assert_eq!(read(dir.join("App.exe")), "2");
         assert_eq!(read(dir.join("data/sub/a")), "2");
         assert_eq!(read(dir.join("my song.musiton")), "mine");
@@ -178,7 +186,7 @@ mod tests {
         // A file where the update needs a folder.
         put(dir.join("c"), "1");
         assert!(matches!(
-            replace_files(&new, &dir),
+            replace_files(&new, &dir, "App.exe"),
             Err(SwapError::Undone(_))
         ));
         assert!(!dir.join("build.txt").exists());
@@ -200,11 +208,48 @@ mod tests {
         put(outside.join("sub/a"), "mine");
         std::os::unix::fs::symlink(&outside, dir.join("data")).unwrap();
         assert!(matches!(
-            replace_files(&new, &dir),
+            replace_files(&new, &dir, "App.exe"),
             Err(SwapError::Undone(_))
         ));
         assert_eq!(read(outside.join("sub/a")), "mine");
         assert_eq!(read(dir.join("App.exe")), "1");
+        assert!(!dir.join(STAGE).exists());
+    }
+
+    #[test]
+    fn the_program_goes_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, dir) = (tmp.path().join("new"), tmp.path().join("app"));
+        for name in ["App.exe", "a", "z/x"] {
+            put(new.join(name), "2");
+        }
+        put(dir.join("App.exe"), "1");
+        // A file where the update needs a folder: the exchange fails at `z/x`.
+        put(dir.join("z"), "1");
+        let stage = dir.join(STAGE);
+        assert!(exchange(&new, &dir, &stage, Path::new("App.exe")).is_err());
+        assert_eq!(read(dir.join("App.exe")), "1");
+        assert!(stage.join("new/App.exe").exists());
+    }
+
+    #[test]
+    fn a_vanished_new_program_brings_the_old_one_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        put(dir.join(STAGE).join("old/App.exe"), "1");
+        std::fs::create_dir_all(dir.join(STAGE).join("new")).unwrap();
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("App.exe")), "1");
+    }
+
+    #[test]
+    fn an_old_program_left_behind_is_cleaned_up_later() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        put(dir.join("App.exe"), "2");
+        put(dir.join(STAGE).join("old/App.exe"), "1");
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("App.exe")), "2");
         assert!(!dir.join(STAGE).exists());
     }
 
@@ -233,7 +278,8 @@ mod tests {
         let dir = tmp.path();
         put(dir.join("a"), "2");
         put(dir.join("build.txt"), "2");
-        put(dir.join(STAGE).join("done/a"), "1");
+        put(dir.join(STAGE).join("old/a"), "1");
+        std::fs::create_dir_all(dir.join(STAGE).join("new/sub")).unwrap();
         put(dir.join(STAGE).join("added/build.txt"), "");
         recover(dir).unwrap();
         assert_eq!(read(dir.join("a")), "2");

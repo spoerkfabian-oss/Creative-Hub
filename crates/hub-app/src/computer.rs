@@ -5,17 +5,44 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use hub_core::catalog::{catalog, AppInfo, Platform};
-use hub_core::install::{candidate_dirs, detect, installed_package, Env, Installed, Known};
+use hub_core::catalog::{catalog, AppId, AppInfo, Platform, HUB};
+use hub_core::install::{
+    candidate_dirs, detect, installed_package, parse_build_file, Env, InstallKind, Installed, Known,
+};
 use hub_core::package::{make_private_dir, work_dir, PackageError};
 use hub_core::settings::{default_file, Store};
 use hub_core::swap::recover;
+
+/// Number of this build; the release workflow sets it. A hub built by hand has none and never
+/// updates itself.
+const BUILD: Option<&str> = option_env!("CREATIVE_HUB_BUILD");
+
+/// The running copy of the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCopy {
+    /// Its program file.
+    pub program: PathBuf,
+    /// Its build.
+    pub build: u64,
+}
+
+impl OwnCopy {
+    /// This program (`None` if it was built by hand). Ask once at the start: after an update
+    /// Linux gives another path for the running program.
+    fn running() -> Option<Self> {
+        let build = parse_build_file(BUILD?)?;
+        let program = std::env::current_exe().ok()?;
+        Some(OwnCopy { program, build })
+    }
+}
 
 /// The computer the hub works on. Its methods touch the disk: call them on worker threads.
 #[derive(Debug)]
 pub struct Computer {
     /// Platform and base folders.
     pub env: Env,
+    /// The running hub, if it can update itself.
+    pub hub: Option<OwnCopy>,
     work: Option<PathBuf>,
     store: Mutex<Store>,
 }
@@ -25,6 +52,7 @@ impl Computer {
     pub fn new(env: Env, work: Option<PathBuf>, settings: PathBuf) -> Self {
         Computer {
             env,
+            hub: None,
             work,
             store: Mutex::new(Store::load(settings)),
         }
@@ -32,7 +60,31 @@ impl Computer {
 
     /// The real computer (`None` if the home folder is unknown).
     pub fn real() -> Option<Self> {
-        Some(Self::new(Env::detect(), work_dir(), default_file()?))
+        let computer = Self::new(Env::detect(), work_dir(), default_file()?);
+        Some(computer.with_hub(OwnCopy::running()))
+    }
+
+    /// The same computer with this running hub.
+    pub fn with_hub(mut self, hub: Option<OwnCopy>) -> Self {
+        self.hub = hub;
+        self
+    }
+
+    /// The apps to check, and the hub if it can update itself.
+    pub fn checked(&self) -> impl Iterator<Item = &'static AppInfo> {
+        catalog().iter().chain(self.hub.as_ref().map(|_| &HUB))
+    }
+
+    /// The folder in which `app` is searched first, and whether its files may be replaced.
+    fn folder(&self, app: &AppInfo) -> (Option<PathBuf>, bool) {
+        if app.id == AppId::Hub {
+            let hub = self.hub.as_ref();
+            let dir = hub.and_then(|h| h.program.parent());
+            return (dir.map(Path::to_path_buf), true);
+        }
+        let store = self.store();
+        let folder = store.settings().folder(app.id).map(Path::to_path_buf);
+        (folder, store.settings().folder_agreed(app.id))
     }
 
     /// The remembered settings.
@@ -40,19 +92,43 @@ impl Computer {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Looks for `app`.
+    /// Looks for `app`; for the hub only in the folder of the running copy.
     pub fn detect(&self, app: &AppInfo) -> Installed {
-        let known = {
-            let store = self.store();
-            Known {
-                folder: store.settings().folder(app.id).map(Path::to_path_buf),
-                folder_agreed: store.settings().folder_agreed(app.id),
-                record: store.settings().record(app.id),
-                package: None,
-            }
+        let (folder, folder_agreed) = self.folder(app);
+        let known = Known {
+            folder,
+            folder_agreed,
+            record: self.store().settings().record(app.id),
+            package: installed_package(self.env.package_system, app.linux_package),
         };
-        let package = installed_package(self.env.package_system, app.linux_package);
-        detect(app, &self.env, &Known { package, ..known })
+        let found = detect(app, &self.env, &known);
+        match &self.hub {
+            Some(hub) if app.id == AppId::Hub => self.own_install(hub, found),
+            _ => found,
+        }
+    }
+
+    /// The running hub as an install; `found` is what its folder looks like.
+    fn own_install(&self, hub: &OwnCopy, found: Installed) -> Installed {
+        let dir = hub.program.parent().unwrap_or(Path::new("")).to_path_buf();
+        let own_name = hub.program == dir.join(HUB.program(self.env.platform));
+        match found {
+            Installed::Installed { build, kind, .. } if own_name => Installed::Installed {
+                dir,
+                build: build.or(Some(hub.build)),
+                // Never by a setup, see `HUB`.
+                kind: match self.env.platform {
+                    Platform::Windows => InstallKind::Portable,
+                    Platform::Linux => kind,
+                },
+            },
+            // A renamed copy: the update would put a second program beside it.
+            _ => Installed::Installed {
+                dir,
+                build: Some(hub.build),
+                kind: InstallKind::Unmanaged,
+            },
+        }
     }
 
     /// The private folder for downloads, locked for this hub: `Ok(None)` while another hub
@@ -76,16 +152,50 @@ impl Computer {
         let Ok(Some(_lock)) = self.lock_work_dir() else {
             return;
         };
-        for app in catalog() {
-            let folder = self
-                .store()
-                .settings()
-                .folder(app.id)
-                .map(Path::to_path_buf);
+        for app in self.checked() {
+            let (folder, _) = self.folder(app);
             for dir in candidate_dirs(app, &self.env, folder.as_deref()) {
                 // What cannot be put back now is tried again at the next check.
                 let _ = recover(&dir);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_core::install::PackageSystem;
+
+    use super::*;
+
+    #[test]
+    fn only_the_running_hub_is_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env {
+            platform: Platform::Windows,
+            local_app_data: Some(tmp.path().to_path_buf()),
+            program_files: None,
+            package_system: PackageSystem::None,
+        };
+        let computer = Computer::new(env, None, tmp.path().join("settings.json"));
+        assert_eq!(computer.detect(&HUB), Installed::NotInstalled);
+        assert!(computer.checked().all(|a| a.id != AppId::Hub));
+
+        let dir = tmp.path().join("My Hub");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("creative-hub.exe"), "").unwrap();
+        let hub = OwnCopy {
+            program: dir.join("creative-hub.exe"),
+            build: 7,
+        };
+        let computer = computer.with_hub(Some(hub));
+        // Its own folder needs no question.
+        let kind = InstallKind::Portable;
+        let build = Some(7);
+        assert_eq!(
+            computer.detect(&HUB),
+            Installed::Installed { dir, build, kind }
+        );
+        assert!(computer.checked().any(|a| a.id == AppId::Hub));
     }
 }

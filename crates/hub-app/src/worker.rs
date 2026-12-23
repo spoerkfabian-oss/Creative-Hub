@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc::Sender, Arc};
 
-use hub_core::catalog::{catalog, AppId, AppInfo};
+use hub_core::catalog::{AppId, AppInfo, HUB};
 use hub_core::install::Installed;
 use hub_core::release::Release;
 use hub_core::source::{FetchError, ReleaseSource};
@@ -21,6 +21,8 @@ pub enum Msg {
     Latest(AppId, Result<Release, FetchError>),
     /// An install or update ended.
     JobDone(AppId, Result<(), JobError>),
+    /// The hub was updated and starts again: this window has to close.
+    HubUpdated,
     /// Something else did not work; shown on the app's card.
     Problem(AppId, String),
 }
@@ -50,7 +52,7 @@ impl Reply {
 pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: Reply) {
     std::thread::spawn(move || {
         computer.recover();
-        for app in catalog() {
+        for app in computer.checked() {
             let (source, computer, reply) = (source.clone(), computer.clone(), reply.clone());
             std::thread::spawn(move || {
                 reply.send(Msg::Local(app.id, computer.detect(app)));
@@ -61,8 +63,8 @@ pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: R
 }
 
 /// Asks only for the newest releases, while the cards stay as they are.
-pub fn check_releases(source: Arc<dyn ReleaseSource>, reply: Reply) {
-    for app in catalog() {
+pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Computer, reply: Reply) {
+    for app in computer.checked() {
         let (source, reply) = (source.clone(), reply.clone());
         std::thread::spawn(move || {
             reply.send(Msg::Latest(app.id, source.latest(app.repo)));
@@ -89,6 +91,37 @@ pub fn install(
         let result = installer.install(&computer, app, &release, &progress);
         reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::JobDone(app.id, result));
+    });
+}
+
+/// Updates the hub itself and starts it again.
+pub fn update_hub(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    release: Release,
+    progress: Arc<Progress>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let result = installer.install(&computer, &HUB, &release, &progress);
+        let result = result.and_then(|()| {
+            let program = computer.hub.as_ref().map(|h| h.program.as_path());
+            installer
+                .start(program.unwrap_or(Path::new("")))
+                .map_err(|e| {
+                    JobError::Other(format!(
+                    "The update is installed, but Creative Hub could not start again by itself: \
+                     {e}"
+                ))
+                })
+        });
+        match result {
+            Ok(()) => reply.send(Msg::HubUpdated),
+            Err(e) => {
+                reply.send(Msg::Local(HUB.id, computer.detect(&HUB)));
+                reply.send(Msg::JobDone(HUB.id, Err(e)));
+            }
+        }
     });
 }
 
@@ -142,7 +175,7 @@ fn install_folder(picked: &Path, program: &str) -> Option<PathBuf> {
 mod tests {
     use std::sync::{mpsc, Mutex};
 
-    use hub_core::catalog::app;
+    use hub_core::catalog::{app, catalog};
 
     use super::*;
     use crate::view::tests::{env, release};
@@ -200,8 +233,9 @@ mod tests {
 
     #[test]
     fn a_release_check_leaves_the_local_status_alone() {
+        let tmp = tempfile::tempdir().unwrap();
         let source = Arc::new(Recorder::default());
-        let msgs = messages(|reply| check_releases(source, reply));
+        let msgs = messages(|reply| check_releases(source, &computer(tmp.path()), reply));
         assert_eq!(msgs.len(), catalog().len());
         assert!(msgs.iter().all(|m| matches!(m, Msg::Latest(_, Ok(_)))));
     }
