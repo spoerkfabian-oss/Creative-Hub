@@ -52,6 +52,7 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 7. Portable copies: the new files are copied into `.creative-hub-update` inside the install
    folder, then exchanged by renaming. Replaced files are kept until the end; on an error, or at
    the next check after a crash, they are put back and added files removed. Files that are not in the archive stay.
+   If a folder inside the install folder is a link, the update is refused: it leads outside.
 8. A Windows folder without an uninstaller that was chosen with "Locate…" is a `ChosenFolder`: it
    could be the user's own build. Its card asks before the first update; the answer is saved and
    holds until another folder is chosen. The job itself refuses such a folder too.

@@ -47,6 +47,21 @@ fn make_parent(file: &Path) -> io::Result<()> {
     }
 }
 
+/// An error if a folder between `dir` and its `file` is a link (or a Windows junction): the
+/// files behind it lie outside the install folder.
+fn refuse_links(dir: &Path, file: &Path) -> io::Result<()> {
+    for folder in file.ancestors().skip(1) {
+        // `dir` itself, the last one, may be a link: the user chose it.
+        if !folder.as_os_str().is_empty() && dir.join(folder).is_symlink() {
+            return Err(io::Error::other(format!(
+                "{} is a link to another folder",
+                folder.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Puts every file of `new` into `dir`, replacing files of the same name. Other files in
 /// `dir` stay.
 pub fn replace_files(new: &Path, dir: &Path) -> Result<(), SwapError> {
@@ -62,6 +77,7 @@ fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
     let files = files_in(new)?;
     let (staged, old, added) = (stage.join("new"), stage.join("old"), stage.join("added"));
     for file in &files {
+        refuse_links(dir, file)?;
         let to = staged.join(file);
         make_parent(&to)?;
         std::fs::copy(new.join(file), to)?;
@@ -169,6 +185,26 @@ mod tests {
         for name in ["a", "b", "c"] {
             assert_eq!(read(dir.join(name)), "1", "{name}");
         }
+        assert!(!dir.join(STAGE).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_behind_a_linked_folder_are_not_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, dir) = (tmp.path().join("new"), tmp.path().join("app"));
+        let outside = tmp.path().join("outside");
+        put(new.join("App.exe"), "2");
+        put(new.join("data/sub/a"), "2");
+        put(dir.join("App.exe"), "1");
+        put(outside.join("sub/a"), "mine");
+        std::os::unix::fs::symlink(&outside, dir.join("data")).unwrap();
+        assert!(matches!(
+            replace_files(&new, &dir),
+            Err(SwapError::Undone(_))
+        ));
+        assert_eq!(read(outside.join("sub/a")), "mine");
+        assert_eq!(read(dir.join("App.exe")), "1");
         assert!(!dir.join(STAGE).exists());
     }
 
