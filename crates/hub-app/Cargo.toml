@@ -14,14 +14,19 @@ path = "src/main.rs"
 [dependencies]
 hub-core.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
 egui.workspace = true
 eframe.workspace = true
 ureq.workspace = true
 png = "0.18"
+rfd = "0.18"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", default-features = false }
+sha2 = "0.11"
 tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }

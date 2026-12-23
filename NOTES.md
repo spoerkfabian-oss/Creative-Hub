@@ -3,22 +3,38 @@
 ## Owner decisions
 - 2026-12-23: Creative Hub is written in Rust, Windows first, Linux too. Built with the agents (planner, coder-a + coder-b, code-reviewer).
 - 2026-12-23: Licence MIT OR Apache-2.0 (like Musiton).
+- 2026-12-23: Knowlify and SysMon join as sixth and seventh app.
+- 2026-12-23: Phase 3 starts before the trial of phase 2 on real computers.
+- 2026-12-23: The hub asks before it first updates a Windows folder chosen by hand; it looks for new builds by itself; "Update all" leaves out unknown builds.
 
 ## Contracts with the app projects
-- Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton and Musiton sessions; still to be added in each app.
+- Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
 - Releases are tagged `build-<n>`; Ungine also publishes `v<version>` releases. SHA-256 comes from GitHub's asset `digest`, or from a `SHA256SUMS`/`SHA256SUMS.txt` file.
 
 ## Open issues
-- Install folders and file names of Ungine, Ambiton, Soundify and Timesaver are partly guessed (`verified: false` in the catalog); confirm with each project before phase 2.
-- `releases/latest` skips pre-releases: check that Ungine's `build-<n>` releases are not pre-releases.
+- Phase 2 is tested with made-up systems only; the trial on real computers is open (see ROADMAP).
+- Timesaver, Knowlify and SysMon have no releases. Their facts are the usual pattern (Knowlify's come from its session; SysMon's repository is still empty). Check them against the first release, then set `verified: true`. Timesaver plans an Inno Setup installer, which needs its own `SetupKind`.
+- Between the last "is it closed?" check and the setup an app could still be started; the cargo-packager setups then close it.
 
 ## Technical decisions
 - Release files are matched by prefix + suffix; an empty suffix means the exact name (so `Musiton-setup.exe` does not match `Musiton-setup.exe.sig`).
 - Tags: `build-<n>`, `v<major>.<minor>[.<patch>][-<prerelease>]`, optionally ending `-build.<n>`. Only a build number is compared; a semver-only release shows its version but offers no update.
-- A fresh Windows install takes the setup file, or the portable zip when the release has no setup.
-- Installs found outside the package folder on Linux, or by hand, are "Unmanaged": shown, never updated by the hub.
+- A fresh Windows install takes the setup file only.
+- Facts of Ungine, Musiton, Ambiton and Soundify were read from their release workflows on 2026-12-23. Ungine's program is `bin/UngineEditor`, its setup needs the administrator; Soundify's `.deb` installs to `/usr/bin`.
+- Setups run without questions: cargo-packager with `/P`, Ungine with `/S` through PowerShell (administrator prompt). `/D=` names the present folder on updates.
+- No checksum (neither GitHub's digest nor a checksum list) = no installation.
+- The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install.
+- Linux `.tar.gz` files are not installed by the hub: they have no installer and no package manager to update or remove them. Use the `.deb` or `.rpm`.
+- Settings: `%APPDATA%\CreativeHub\settings.json`, `~/.config/creative-hub/settings.json`, format version 1. A damaged file is kept as `settings.bad`; a file of a newer version is never overwritten.
+- Exception to "temporary files live in `%TEMP%`": checked files of a portable update are staged inside the install folder, because renaming works only on one drive.
+- CI: this repository uses SHA-256 commits; `actions/checkout@v5` needs `GIT_DEFAULT_HASH: sha256` for that.
+- Installs on Linux that no package manager lists are "Unmanaged": shown, never updated by the hub. On Windows a portable folder chosen by hand is updated only after the user agreed (`folder_agreed` in the settings).
+- The hourly check runs on egui's clock, so a minimized window may ask only when it is shown again.
 - `build.txt` may start with a UTF-8 BOM (Notepad, PowerShell 5).
 
 ## History
 - 2026-12-23: phase 0 (workspace, CI, docs, agents).
 - 2026-12-23: phase 1 (coder-a: hub-core; coder-b: hub-app; cross-reviewed): cards, local status, release query, `--demo`, `--screenshot`. 45 + 20 tests.
+- 2026-12-23: CI repaired (it had never got past the checkout). Phase 2 built: install, update, start, "Locate…", cancel, settings.
+- 2026-12-23: Phase 3 built: "Update all" with waiting apps, cancel per app, a summary at the end.
+- 2026-12-23: Hourly check, question before updating a chosen folder, "Locate…" also for installed apps, package manager per app; the demo can no longer write into a real app's folder.

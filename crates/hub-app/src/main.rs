@@ -5,12 +5,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use anyhow::{bail, Context as _};
-use hub_app::app::HubApp;
+use hub_app::app::{HubApp, Services};
+use hub_app::computer::Computer;
+use hub_app::demo::DemoInstaller;
 use hub_app::github::GithubSource;
-use hub_core::install::Env;
-use hub_core::source::{MockSource, ReleaseSource};
+use hub_app::system::RealSystem;
+use hub_app::worker::FolderPicker;
+use hub_core::source::MockSource;
 
 /// The command line.
 #[derive(Debug, Default)]
@@ -48,15 +52,42 @@ fn save_png(image: &egui::ColorImage, path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The made-up services of `--demo`.
+fn demo_services() -> anyhow::Result<Services> {
+    let root = hub_app::demo::default_root().context("no folder for the demo")?;
+    let env = hub_app::demo::prepare(&root)
+        .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
+    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"));
+    Ok(Services {
+        source: Arc::new(MockSource::demo()),
+        computer: Arc::new(computer),
+        installer: Arc::new(DemoInstaller {
+            pause: Duration::from_millis(50),
+        }),
+        pick_folder: Arc::new(move |app| Some(hub_app::demo::chosen_folder(&root, app))),
+    })
+}
+
+/// The system's window for choosing a folder.
+fn folder_dialog() -> FolderPicker {
+    Arc::new(|app| {
+        rfd::FileDialog::new()
+            .set_title(format!("Where is {} installed?", app.name))
+            .pick_folder()
+    })
+}
+
 fn main() -> anyhow::Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
-    let (source, env): (Arc<dyn ReleaseSource>, Env) = if args.demo {
-        let root = hub_app::demo::default_root().context("no folder for the demo")?;
-        let env = hub_app::demo::prepare(&root)
-            .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
-        (Arc::new(MockSource::demo()), env)
+    let services = if args.demo {
+        demo_services()?
     } else {
-        (Arc::new(GithubSource::default()), Env::detect())
+        Services {
+            source: Arc::new(GithubSource::default()),
+            computer: Arc::new(Computer::real().context("your home folder is unknown")?),
+            installer: Arc::new(RealSystem::default()),
+            pick_folder: folder_dialog(),
+        }
     };
     let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
     let screenshot = args.screenshot.clone();
@@ -71,7 +102,7 @@ fn main() -> anyhow::Result<()> {
         "Creative Hub",
         options,
         Box::new(move |cc| {
-            let mut app = HubApp::new(source, env, cc.egui_ctx.clone());
+            let mut app = HubApp::new(services, cc.egui_ctx.clone());
             if let Some(path) = screenshot {
                 let ctx = cc.egui_ctx.clone();
                 app = app.with_screenshot(Box::new(move |image| {

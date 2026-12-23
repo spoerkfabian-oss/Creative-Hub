@@ -8,21 +8,27 @@ use crate::catalog::{AppInfo, DirTemplate, Platform};
 /// Name of the file next to the program that holds its build number.
 const BUILD_FILE: &str = "build.txt";
 
-/// Name of the Windows installer's uninstaller, which marks a setup install.
-const UNINSTALLER: &str = "uninstall.exe";
+/// Names of the Windows installers' uninstallers, which mark a setup install.
+const UNINSTALLERS: [&str; 2] = ["uninstall.exe", "Uninstall.exe"];
 
 /// Longest `build.txt` that is read; anything longer counts as damaged.
 const MAX_BUILD_FILE_BYTES: u64 = 64;
 
+/// The list of packages dpkg knows.
+const DPKG_STATUS: &str = "/var/lib/dpkg/status";
+
 /// How an app was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallKind {
-    /// Windows installer (an `uninstall.exe` lies next to the program).
+    /// Windows installer (its uninstaller lies in the install folder).
     Setup,
     /// Windows portable folder.
     Portable,
-    /// Linux package in the app's package folder (`/opt/<name>`).
-    LinuxPackage,
+    /// Windows portable folder the user chose by hand and has not yet allowed the hub to
+    /// update: it could be the user's own build.
+    ChosenFolder,
+    /// Linux package, known to this package manager.
+    LinuxPackage(PackageSystem),
     /// Anything else (unpacked archive, own build): the hub does not update it.
     Unmanaged,
 }
@@ -34,9 +40,9 @@ pub enum Installed {
     NotInstalled,
     /// Found.
     Installed {
-        /// The folder holding the program.
+        /// The install folder; the program is `dir` joined with [`AppInfo::program`].
         dir: PathBuf,
-        /// Build number from `build.txt` (`None` = file missing or unreadable).
+        /// Build number (`None` = nothing tells it).
         build: Option<u64>,
         /// How it was installed.
         kind: InstallKind,
@@ -96,6 +102,115 @@ impl Env {
     }
 }
 
+/// What is known about one app besides the files in its folder.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Known {
+    /// Install folder chosen by the user; searched first.
+    pub folder: Option<PathBuf>,
+    /// The user allowed the hub to replace the files in `folder`.
+    pub folder_agreed: bool,
+    /// What the hub noted when it installed the app.
+    pub record: Option<Record>,
+    /// The app's Linux package, if a package manager lists it as installed.
+    pub package: Option<Package>,
+}
+
+/// An installed Linux package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    /// The package manager that lists it.
+    pub system: PackageSystem,
+    /// Its version.
+    pub version: String,
+}
+
+/// The build the hub installed, for apps that ship no `build.txt`. It counts only while the
+/// program file is unchanged, so an app that updated itself is not reported wrongly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Record {
+    /// Installed build.
+    pub build: u64,
+    /// The program file right after the installation.
+    pub program: Fingerprint,
+}
+
+/// Size and modification time of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fingerprint {
+    /// Size in bytes.
+    pub size: u64,
+    /// Modification time in seconds since 1970.
+    pub modified: u64,
+}
+
+impl Fingerprint {
+    /// Reads it from `file` (`None` if the file cannot be read).
+    pub fn of(file: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(file).ok()?;
+        let modified = meta.modified().ok()?;
+        Some(Fingerprint {
+            size: meta.len(),
+            modified: modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        })
+    }
+}
+
+/// The installed package `name` (`None` = not installed). The computer's own package manager
+/// `native` is asked first, then the other one, because a computer can have both. Reads the
+/// package managers' data, so call it off the UI thread.
+pub fn installed_package(native: PackageSystem, name: &str) -> Option<Package> {
+    let order = match native {
+        PackageSystem::Deb => [PackageSystem::Deb, PackageSystem::Rpm],
+        PackageSystem::Rpm => [PackageSystem::Rpm, PackageSystem::Deb],
+        PackageSystem::None => return None,
+    };
+    order.into_iter().find_map(|system| {
+        let version = package_version(system, name)?;
+        Some(Package { system, version })
+    })
+}
+
+/// The version of the package `name` in `system` (`None` = not installed).
+fn package_version(system: PackageSystem, name: &str) -> Option<String> {
+    match system {
+        PackageSystem::Deb => {
+            let status = std::fs::read(DPKG_STATUS).ok()?;
+            dpkg_version(&String::from_utf8_lossy(&status), name)
+        }
+        PackageSystem::Rpm => {
+            let out = std::process::Command::new("/usr/bin/rpm")
+                .args(["-q", "--qf", "%{VERSION}\n", name])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let text = String::from_utf8(out.stdout).ok()?;
+            Some(text.lines().next()?.trim().to_owned())
+        }
+        PackageSystem::None => None,
+    }
+}
+
+/// The version of `name` in dpkg's status file, if it is fully installed (a removed package
+/// can stay listed with its settings).
+fn dpkg_version(status: &str, name: &str) -> Option<String> {
+    let field = |entry: &str, key: &str| {
+        entry
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .map(|v| v.trim().to_owned())
+    };
+    status
+        .split("\n\n")
+        .find(|e| field(e, "Package").as_deref() == Some(name))
+        .filter(|e| field(e, "Status").is_some_and(|s| s.ends_with(" ok installed")))
+        .and_then(|e| field(e, "Version"))
+}
+
 /// A folder from an environment variable (`None` if unset or empty).
 fn env_dir(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
@@ -103,9 +218,10 @@ fn env_dir(var: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The Linux package manager, by the files it leaves on the system.
+/// The Linux package manager the system itself is made of. dpkg can also be there as a mere
+/// tool (on Fedora), but only a Debian-like system lists the package `base-files`.
 fn linux_package_system() -> PackageSystem {
-    if Path::new("/var/lib/dpkg/status").exists() {
+    if package_version(PackageSystem::Deb, "base-files").is_some() {
         PackageSystem::Deb
     } else if Path::new("/usr/bin/dnf").exists() {
         PackageSystem::Rpm
@@ -136,17 +252,13 @@ fn read_build_file(dir: &Path) -> Option<u64> {
     parse_build_file(std::str::from_utf8(&bytes).ok()?)
 }
 
-/// The folders searched for `app`, in order; `override_dir` (chosen by the user) first.
-pub fn candidate_dirs(
-    app: &AppInfo,
-    env: &Env,
-    override_dir: Option<&std::path::Path>,
-) -> Vec<PathBuf> {
+/// The folders searched for `app`, in order; `folder` (chosen by the user) first.
+pub fn candidate_dirs(app: &AppInfo, env: &Env, folder: Option<&Path>) -> Vec<PathBuf> {
     let templates = match env.platform {
         Platform::Windows => app.dirs_windows,
         Platform::Linux => app.dirs_linux,
     };
-    let mut dirs: Vec<PathBuf> = override_dir.map(Path::to_path_buf).into_iter().collect();
+    let mut dirs: Vec<PathBuf> = folder.map(Path::to_path_buf).into_iter().collect();
     for dir in templates.iter().filter_map(|t| env.resolve(t)) {
         if !dirs.contains(&dir) {
             dirs.push(dir);
@@ -156,29 +268,38 @@ pub fn candidate_dirs(
 }
 
 /// Looks for `app` in its candidate folders; the first folder holding the program wins.
-pub fn detect(app: &AppInfo, env: &Env, override_dir: Option<&std::path::Path>) -> Installed {
-    let exe = match env.platform {
-        Platform::Windows => app.exe_windows,
-        Platform::Linux => app.exe_linux,
-    };
-    let Some(dir) = candidate_dirs(app, env, override_dir)
+pub fn detect(app: &AppInfo, env: &Env, known: &Known) -> Installed {
+    let program = app.program(env.platform);
+    let Some(dir) = candidate_dirs(app, env, known.folder.as_deref())
         .into_iter()
-        .find(|d| d.join(exe).is_file())
+        .find(|d| d.join(program).is_file())
     else {
         return Installed::NotInstalled;
     };
+    let packaged = known
+        .package
+        .as_ref()
+        .filter(|_| dir == Path::new(app.linux_package_dir));
     let kind = match env.platform {
-        Platform::Windows if dir.join(UNINSTALLER).is_file() => InstallKind::Setup,
-        Platform::Windows => InstallKind::Portable,
-        Platform::Linux
-            if dir == Path::new(app.linux_package_dir)
-                && env.package_system != PackageSystem::None =>
-        {
-            InstallKind::LinuxPackage
+        Platform::Windows if UNINSTALLERS.iter().any(|u| dir.join(u).is_file()) => {
+            InstallKind::Setup
         }
-        Platform::Linux => InstallKind::Unmanaged,
+        Platform::Windows if known.folder.as_ref() == Some(&dir) && !known.folder_agreed => {
+            InstallKind::ChosenFolder
+        }
+        Platform::Windows => InstallKind::Portable,
+        Platform::Linux => packaged.map_or(InstallKind::Unmanaged, |p| {
+            InstallKind::LinuxPackage(p.system)
+        }),
     };
-    let build = read_build_file(&dir);
+    let program = dir.join(program);
+    let build = read_build_file(&dir)
+        .or_else(|| program.parent().and_then(read_build_file))
+        .or_else(|| packaged.and_then(|p| app.version_rule.build(&p.version)))
+        .or_else(|| {
+            let record = known.record?;
+            (Fingerprint::of(&program) == Some(record.program)).then_some(record.build)
+        });
     Installed::Installed { dir, build, kind }
 }
 
@@ -229,8 +350,28 @@ mod tests {
     }
 
     fn put(dir: &Path, name: &str, content: &str) {
-        fs::create_dir_all(dir).unwrap();
-        fs::write(dir.join(name), content).unwrap();
+        let file = dir.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+
+    /// The user chose `dir`.
+    fn in_folder(dir: &Path) -> Known {
+        Known {
+            folder: Some(dir.to_path_buf()),
+            ..Known::default()
+        }
+    }
+
+    /// The package manager lists the app with this version.
+    fn packaged(version: &str) -> Known {
+        Known {
+            package: Some(Package {
+                system: PackageSystem::Rpm,
+                version: version.to_owned(),
+            }),
+            ..Known::default()
+        }
     }
 
     #[test]
@@ -255,30 +396,19 @@ mod tests {
     }
 
     #[test]
-    fn candidates_windows_with_override_first() {
+    fn candidates_windows() {
         let ungine = app(AppId::Ungine).unwrap();
         let env = windows_env(Some(Path::new("L")), Some(Path::new("P")));
-        let over = Path::new("X");
         assert_eq!(
-            candidate_dirs(ungine, &env, Some(over)),
-            [
-                PathBuf::from("X"),
-                Path::new("P").join("Ungine"),
-                Path::new("L").join("Ungine")
-            ]
+            candidate_dirs(ungine, &env, Some(Path::new("X"))),
+            [PathBuf::from("X"), Path::new("P").join("Ungine")]
         );
-    }
-
-    #[test]
-    fn candidates_skip_missing_base_folders() {
-        let ungine = app(AppId::Ungine).unwrap();
-        let env = windows_env(Some(Path::new("L")), None);
         assert_eq!(
-            candidate_dirs(ungine, &env, None),
-            [Path::new("L").join("Ungine")]
+            candidate_dirs(musiton(), &env, None),
+            [Path::new("L").join("Musiton")]
         );
-        let env = windows_env(None, None);
-        assert!(candidate_dirs(ungine, &env, None).is_empty());
+        // Without the base folder there is nowhere to look.
+        assert!(candidate_dirs(ungine, &windows_env(None, None), None).is_empty());
     }
 
     #[test]
@@ -298,9 +428,15 @@ mod tests {
     fn nothing_found_is_not_installed() {
         let tmp = tempfile::tempdir().unwrap();
         let env = windows_env(Some(tmp.path()), None);
-        assert_eq!(detect(musiton(), &env, None), Installed::NotInstalled);
+        assert_eq!(
+            detect(musiton(), &env, &Known::default()),
+            Installed::NotInstalled
+        );
         fs::create_dir_all(tmp.path().join("Musiton")).unwrap();
-        assert_eq!(detect(musiton(), &env, None), Installed::NotInstalled);
+        assert_eq!(
+            detect(musiton(), &env, &Known::default()),
+            Installed::NotInstalled
+        );
     }
 
     #[test]
@@ -308,7 +444,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("Musiton").join("Musiton.exe")).unwrap();
         let env = windows_env(Some(tmp.path()), None);
-        assert_eq!(detect(musiton(), &env, None), Installed::NotInstalled);
+        assert_eq!(
+            detect(musiton(), &env, &Known::default()),
+            Installed::NotInstalled
+        );
     }
 
     #[test]
@@ -320,7 +459,7 @@ mod tests {
         put(&dir, "build.txt", "42\n");
         let env = windows_env(Some(tmp.path()), None);
         assert_eq!(
-            detect(musiton(), &env, None),
+            detect(musiton(), &env, &Known::default()),
             Installed::Installed {
                 dir,
                 build: Some(42),
@@ -336,7 +475,7 @@ mod tests {
         put(&dir, "Musiton.exe", "");
         let env = windows_env(Some(tmp.path()), None);
         assert_eq!(
-            detect(musiton(), &env, None),
+            detect(musiton(), &env, &Known::default()),
             Installed::Installed {
                 dir,
                 build: None,
@@ -354,40 +493,109 @@ mod tests {
         for content in ["forty-two", &"1".repeat(65)] {
             put(&dir, "build.txt", content);
             assert!(matches!(
-                detect(musiton(), &env, None),
+                detect(musiton(), &env, &Known::default()),
                 Installed::Installed { build: None, .. }
             ));
         }
         fs::write(dir.join("build.txt"), [0xff, 0xfe, b'4']).unwrap();
         assert!(matches!(
-            detect(musiton(), &env, None),
+            detect(musiton(), &env, &Known::default()),
             Installed::Installed { build: None, .. }
         ));
     }
 
     #[test]
-    fn first_folder_with_program_wins() {
+    fn the_chosen_folder_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = windows_env(Some(tmp.path()), None);
+        let own = tmp.path().join("own");
+        put(&tmp.path().join("Musiton"), "Musiton.exe", "");
+        let found = |known: &Known| match detect(musiton(), &env, known) {
+            Installed::Installed { dir, .. } => dir,
+            Installed::NotInstalled => panic!("not found"),
+        };
+        // Chosen, but the program is gone from there.
+        assert_eq!(found(&in_folder(&own)), tmp.path().join("Musiton"));
+        put(&own, "Musiton.exe", "");
+        assert_eq!(found(&in_folder(&own)), own);
+    }
+
+    #[test]
+    fn a_chosen_portable_folder_needs_the_users_word() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        put(&own, "Musiton.exe", "");
+        let env = windows_env(Some(tmp.path()), None);
+        let kind = |known: &Known| match detect(musiton(), &env, known) {
+            Installed::Installed { kind, .. } => kind,
+            Installed::NotInstalled => panic!("not found"),
+        };
+        let mut known = in_folder(&own);
+        assert_eq!(kind(&known), InstallKind::ChosenFolder);
+        known.folder_agreed = true;
+        assert_eq!(kind(&known), InstallKind::Portable);
+        // An installer's folder is no own build.
+        known.folder_agreed = false;
+        put(&own, "uninstall.exe", "");
+        assert_eq!(kind(&known), InstallKind::Setup);
+        // Chosen, but the app is found in its usual folder.
+        fs::remove_dir_all(&own).unwrap();
+        put(&tmp.path().join("Musiton"), "Musiton.exe", "");
+        assert_eq!(kind(&known), InstallKind::Portable);
+    }
+
+    #[test]
+    fn ungine_keeps_its_program_in_bin() {
         let tmp = tempfile::tempdir().unwrap();
         let ungine = app(AppId::Ungine).unwrap();
-        let program_files = tmp.path().join("pf");
-        let local = tmp.path().join("local");
-        put(&local.join("Ungine"), "Ungine.exe", "");
-        let env = windows_env(Some(&local), Some(&program_files));
-        assert!(matches!(
-            detect(ungine, &env, None),
-            Installed::Installed { dir, .. } if dir == local.join("Ungine")
-        ));
-        put(&program_files.join("Ungine"), "Ungine.exe", "");
-        assert!(matches!(
-            detect(ungine, &env, None),
-            Installed::Installed { dir, .. } if dir == program_files.join("Ungine")
-        ));
-        let own = tmp.path().join("own");
-        put(&own, "Ungine.exe", "");
-        assert!(matches!(
-            detect(ungine, &env, Some(&own)),
-            Installed::Installed { dir, .. } if dir == own
-        ));
+        let root = tmp.path().join("Ungine");
+        put(&root, "bin/UngineEditor.exe", "");
+        put(&root, "bin/build.txt", "45\n");
+        put(&root, "Uninstall.exe", "");
+        let env = windows_env(None, Some(tmp.path()));
+        assert_eq!(
+            detect(ungine, &env, &Known::default()),
+            Installed::Installed {
+                dir: root,
+                build: Some(45),
+                kind: InstallKind::Setup
+            }
+        );
+    }
+
+    #[test]
+    fn the_hubs_record_counts_while_the_program_is_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Musiton");
+        put(&dir, "Musiton.exe", "one");
+        let env = windows_env(Some(tmp.path()), None);
+        let known = Known {
+            record: Some(Record {
+                build: 42,
+                program: Fingerprint::of(&dir.join("Musiton.exe")).unwrap(),
+            }),
+            ..Known::default()
+        };
+        let build = || match detect(musiton(), &env, &known) {
+            Installed::Installed { build, .. } => build,
+            Installed::NotInstalled => panic!("not found"),
+        };
+        assert_eq!(build(), Some(42));
+        put(&dir, "Musiton.exe", "a newer program");
+        assert_eq!(build(), None);
+        put(&dir, "build.txt", "43");
+        assert_eq!(build(), Some(43));
+    }
+
+    #[test]
+    fn dpkg_lists_installed_packages() {
+        let status = "Package: musiton\nStatus: install ok installed\nVersion: 0.1.0.42\n\n\
+            Package: ambiton\nStatus: deinstall ok config-files\nVersion: 0.1.0.7\n\n\
+            Package: musiton-extra\nStatus: install ok installed\nVersion: 9\n";
+        assert_eq!(dpkg_version(status, "musiton").as_deref(), Some("0.1.0.42"));
+        assert_eq!(dpkg_version(status, "ambiton"), None);
+        assert_eq!(dpkg_version(status, "soundify"), None);
+        assert_eq!(dpkg_version("", "musiton"), None);
     }
 
     #[test]
@@ -396,34 +604,28 @@ mod tests {
         put(tmp.path(), "Musiton.exe", "");
         let env = linux_env(PackageSystem::Deb);
         assert_eq!(
-            detect(musiton(), &env, Some(tmp.path())),
+            detect(musiton(), &env, &in_folder(tmp.path())),
             Installed::NotInstalled
         );
     }
 
     #[test]
-    fn linux_package_folder_with_package_system() {
+    fn a_linux_package_must_be_known_to_the_package_manager() {
         let tmp = tempfile::tempdir().unwrap();
         let info = linux_app_in(tmp.path());
         put(tmp.path(), "musiton", "");
-        put(tmp.path(), "build.txt", "7");
-        for system in [PackageSystem::Deb, PackageSystem::Rpm] {
-            assert_eq!(
-                detect(&info, &linux_env(system), None),
-                Installed::Installed {
-                    dir: tmp.path().to_path_buf(),
-                    build: Some(7),
-                    kind: InstallKind::LinuxPackage
-                }
-            );
-        }
-        assert!(matches!(
-            detect(&info, &linux_env(PackageSystem::None), None),
-            Installed::Installed {
-                kind: InstallKind::Unmanaged,
-                ..
-            }
-        ));
+        let env = linux_env(PackageSystem::Deb);
+        let found = |known: &Known| match detect(&info, &env, known) {
+            Installed::Installed { build, kind, .. } => (build, kind),
+            Installed::NotInstalled => panic!("not found"),
+        };
+        assert_eq!(found(&Known::default()), (None, InstallKind::Unmanaged));
+        let known = packaged("0.1.0.7");
+        // The system that lists the app counts, not the computer's usual one.
+        let package = InstallKind::LinuxPackage(PackageSystem::Rpm);
+        assert_eq!(found(&known), (Some(7), package));
+        put(tmp.path(), "build.txt", "8");
+        assert_eq!(found(&known), (Some(8), package));
     }
 
     #[test]
@@ -433,7 +635,7 @@ mod tests {
         let own = tmp.path().join("own");
         put(&own, "musiton", "");
         assert_eq!(
-            detect(&info, &linux_env(PackageSystem::Deb), Some(&own)),
+            detect(&info, &linux_env(PackageSystem::Deb), &in_folder(&own)),
             Installed::Installed {
                 dir: own,
                 build: None,

@@ -48,28 +48,24 @@ pub fn pick_asset<'r>(
     release: &'r Release,
 ) -> Option<&'r Asset> {
     let assets = &app.assets;
-    let linux_package = || match env.package_system {
+    let linux_package = |system| match system {
         PackageSystem::Deb => assets.deb,
         PackageSystem::Rpm => assets.rpm,
         PackageSystem::None => None,
     };
-    let find =
-        |pattern: Option<crate::catalog::AssetPattern>| pattern.and_then(|p| release.find(&p));
     let pattern = match installed {
         Installed::NotInstalled => match env.platform {
-            Platform::Windows => {
-                return find(assets.setup).or_else(|| find(assets.portable));
-            }
-            Platform::Linux => linux_package(),
+            Platform::Windows => assets.setup,
+            Platform::Linux => linux_package(env.package_system),
         },
         Installed::Installed { kind, .. } => match kind {
             InstallKind::Setup => assets.setup,
-            InstallKind::Portable => assets.portable,
-            InstallKind::LinuxPackage => linux_package(),
+            InstallKind::Portable | InstallKind::ChosenFolder => assets.portable,
+            InstallKind::LinuxPackage(system) => linux_package(*system),
             InstallKind::Unmanaged => None,
         },
     }?;
-    find(Some(pattern))
+    release.find(&pattern)
 }
 
 #[cfg(test)]
@@ -163,7 +159,7 @@ mod tests {
         assert_eq!(picked(m, &fresh, &none, &r), None);
         let setup = installed(Some(1), InstallKind::Setup);
         let portable = installed(Some(1), InstallKind::Portable);
-        let package = installed(Some(1), InstallKind::LinuxPackage);
+        let package = |system| installed(Some(1), InstallKind::LinuxPackage(system));
         let unmanaged = installed(Some(1), InstallKind::Unmanaged);
         assert_eq!(
             picked(m, &setup, &win, &r).as_deref(),
@@ -174,11 +170,11 @@ mod tests {
             Some("Musiton-portable.zip")
         );
         assert_eq!(
-            picked(m, &package, &deb, &r).as_deref(),
+            picked(m, &package(PackageSystem::Deb), &rpm, &r).as_deref(),
             Some("Musiton-linux-amd64.deb")
         );
         assert_eq!(
-            picked(m, &package, &rpm, &r).as_deref(),
+            picked(m, &package(PackageSystem::Rpm), &deb, &r).as_deref(),
             Some("Musiton-linux-x86_64.rpm")
         );
         assert_eq!(picked(m, &unmanaged, &deb, &r), None);
@@ -208,7 +204,10 @@ mod tests {
         let rpm = env(Platform::Linux, PackageSystem::Rpm);
         let deb = env(Platform::Linux, PackageSystem::Deb);
         assert_eq!(picked(s, &Installed::NotInstalled, &rpm, &r), None);
-        assert_eq!(picked(s, &Installed::NotInstalled, &deb, &r), None);
+        assert_eq!(
+            picked(s, &Installed::NotInstalled, &deb, &r).as_deref(),
+            Some("Soundify-amd64.deb")
+        );
         let win = env(Platform::Windows, PackageSystem::None);
         assert_eq!(
             picked(s, &Installed::NotInstalled, &win, &r).as_deref(),
@@ -221,33 +220,18 @@ mod tests {
     }
 
     #[test]
-    fn windows_falls_back_to_portable_file_in_release() {
+    fn a_fresh_windows_install_needs_a_setup() {
         let r = parse_release(
             r#"{"tag_name":"build-1","assets":[{"name":"Musiton-portable.zip","browser_download_url":"u"}]}"#,
         )
         .unwrap();
         let win = env(Platform::Windows, PackageSystem::None);
-        assert_eq!(
-            picked(AppId::Musiton, &Installed::NotInstalled, &win, &r).as_deref(),
-            Some("Musiton-portable.zip")
-        );
+        let m = AppId::Musiton;
+        assert_eq!(picked(m, &Installed::NotInstalled, &win, &r), None);
         let setup = installed(Some(1), InstallKind::Setup);
-        assert_eq!(picked(AppId::Musiton, &setup, &win, &r), None);
-    }
-
-    #[test]
-    fn windows_falls_back_to_portable() {
-        let r = parse_release(
-            r#"{"tag_name":"build-1","assets":[{"name":"Musiton-portable.zip","browser_download_url":"u"}]}"#,
-        )
-        .unwrap();
-        let mut info = app(AppId::Musiton).unwrap().clone();
-        info.assets.setup = None;
-        let win = env(Platform::Windows, PackageSystem::None);
-        assert_eq!(
-            pick_asset(&info, &Installed::NotInstalled, &win, &r).map(|a| a.name.as_str()),
-            Some("Musiton-portable.zip")
-        );
+        assert_eq!(picked(m, &setup, &win, &r), None);
+        let portable = installed(Some(1), InstallKind::Portable);
+        assert!(picked(m, &portable, &win, &r).is_some());
     }
 
     #[test]

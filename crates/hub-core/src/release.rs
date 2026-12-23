@@ -359,7 +359,7 @@ mod tests {
         let r = parse_release(SOUNDIFY).unwrap();
         assert_eq!(r.version, version(Some(7), None));
         assert_eq!(r.notes, "");
-        assert_eq!(r.assets.len(), 2);
+        assert_eq!(r.assets.len(), 3);
     }
 
     #[test]

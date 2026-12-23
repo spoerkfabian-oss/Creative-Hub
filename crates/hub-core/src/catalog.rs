@@ -13,6 +13,55 @@ pub enum AppId {
     Soundify,
     /// Code and frame profiler.
     Timesaver,
+    /// Notes and canvas.
+    Knowlify,
+    /// System monitor.
+    SysMon,
+}
+
+impl AppId {
+    /// The app's name in the hub's settings file; never changes.
+    pub fn key(self) -> &'static str {
+        match self {
+            AppId::Ungine => "ungine",
+            AppId::Musiton => "musiton",
+            AppId::Ambiton => "ambiton",
+            AppId::Soundify => "soundify",
+            AppId::Timesaver => "timesaver",
+            AppId::Knowlify => "knowlify",
+            AppId::SysMon => "sysmon",
+        }
+    }
+}
+
+/// The kind of Windows installer an app uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupKind {
+    /// Made by cargo-packager: per user, `/P` installs without questions.
+    PerUser,
+    /// NSIS for the whole computer: needs the administrator, `/S` installs without questions.
+    Administrator,
+}
+
+/// Where a Linux package's version holds the build number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionRule {
+    /// The dot-separated number at this position, counted from 0 (`0.1.0.42`: 3).
+    Part(usize),
+    /// After `-build.` (`0.44.0-build.120`); versions without it have no build number.
+    BuildSuffix,
+}
+
+impl VersionRule {
+    /// The build number in a package version.
+    pub fn build(self, version: &str) -> Option<u64> {
+        let digits = match self {
+            VersionRule::BuildSuffix => version.split_once("-build.")?.1,
+            // A `-<revision>` belongs to the package, not to the version.
+            VersionRule::Part(n) => version.split('-').next()?.split('.').nth(n)?,
+        };
+        crate::install::parse_build_file(digits)
+    }
 }
 
 /// The operating system the hub runs on.
@@ -96,9 +145,10 @@ pub struct AppInfo {
     pub repo: &'static str,
     /// One-line description for the card.
     pub description: &'static str,
-    /// Program file on Windows, e.g. `Musiton.exe`.
+    /// Program file on Windows inside the install folder, e.g. `Musiton.exe`; `/` separates
+    /// folders.
     pub exe_windows: &'static str,
-    /// Program file on Linux, e.g. `musiton`.
+    /// Program file on Linux inside the install folder, e.g. `musiton`.
     pub exe_linux: &'static str,
     /// Install folders searched on Windows, in order.
     pub dirs_windows: &'static [DirTemplate],
@@ -106,10 +156,29 @@ pub struct AppInfo {
     pub dirs_linux: &'static [DirTemplate],
     /// Folder the Linux packages install into, e.g. `/opt/musiton`.
     pub linux_package_dir: &'static str,
+    /// Name of the Linux packages, e.g. `musiton`.
+    pub linux_package: &'static str,
+    /// Where the Linux packages' version holds the build number.
+    pub version_rule: VersionRule,
+    /// The Windows installer's kind.
+    pub setup_kind: SetupKind,
     /// Release files.
     pub assets: AssetPatterns,
-    /// The facts were confirmed by the app's own project (not guessed from the pattern).
+    /// What to do before installing or updating, if anything special.
+    pub hint: Option<&'static str>,
+    /// The facts were checked against the app's own release workflow. The hub installs and
+    /// updates only such apps.
     pub verified: bool,
+}
+
+impl AppInfo {
+    /// The program file inside the install folder on `platform`.
+    pub fn program(&self, platform: Platform) -> &'static str {
+        match platform {
+            Platform::Windows => self.exe_windows,
+            Platform::Linux => self.exe_linux,
+        }
+    }
 }
 
 /// A pattern that matches exactly `name`.
@@ -126,20 +195,20 @@ const fn between(prefix: &'static str, suffix: &'static str) -> Option<AssetPatt
 }
 
 /// The table behind [`catalog`].
-static CATALOG: [AppInfo; 5] = [
+static CATALOG: [AppInfo; 7] = [
     AppInfo {
         id: AppId::Ungine,
         name: "Ungine",
         repo: "spoerkfabian-oss/Ungine",
         description: "Game engine",
-        exe_windows: "Ungine.exe",
-        exe_linux: "ungine",
-        dirs_windows: &[
-            DirTemplate::ProgramFiles("Ungine"),
-            DirTemplate::LocalAppData("Ungine"),
-        ],
+        exe_windows: "bin/UngineEditor.exe",
+        exe_linux: "bin/UngineEditor",
+        dirs_windows: &[DirTemplate::ProgramFiles("Ungine")],
         dirs_linux: &[DirTemplate::Absolute("/opt/ungine")],
         linux_package_dir: "/opt/ungine",
+        linux_package: "ungine",
+        version_rule: VersionRule::BuildSuffix,
+        setup_kind: SetupKind::Administrator,
         assets: AssetPatterns {
             setup: between("Ungine-", "-windows-x64.exe"),
             portable: between("Ungine-", "-windows-x64.zip"),
@@ -147,7 +216,8 @@ static CATALOG: [AppInfo; 5] = [
             rpm: None,
             tar_gz: between("Ungine-", "-linux-x64.tar.gz"),
         },
-        verified: false,
+        hint: None,
+        verified: true,
     },
     AppInfo {
         id: AppId::Musiton,
@@ -159,6 +229,9 @@ static CATALOG: [AppInfo; 5] = [
         dirs_windows: &[DirTemplate::LocalAppData("Musiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/musiton")],
         linux_package_dir: "/opt/musiton",
+        linux_package: "musiton",
+        version_rule: VersionRule::Part(3),
+        setup_kind: SetupKind::PerUser,
         assets: AssetPatterns {
             setup: exact("Musiton-setup.exe"),
             portable: exact("Musiton-portable.zip"),
@@ -166,6 +239,7 @@ static CATALOG: [AppInfo; 5] = [
             rpm: exact("Musiton-linux-x86_64.rpm"),
             tar_gz: exact("Musiton-linux-x86_64.tar.gz"),
         },
+        hint: None,
         verified: true,
     },
     AppInfo {
@@ -178,6 +252,9 @@ static CATALOG: [AppInfo; 5] = [
         dirs_windows: &[DirTemplate::LocalAppData("Ambiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/ambiton")],
         linux_package_dir: "/opt/ambiton",
+        linux_package: "ambiton",
+        version_rule: VersionRule::Part(3),
+        setup_kind: SetupKind::PerUser,
         assets: AssetPatterns {
             setup: exact("Ambiton-setup.exe"),
             portable: exact("Ambiton-portable.zip"),
@@ -185,7 +262,8 @@ static CATALOG: [AppInfo; 5] = [
             rpm: exact("Ambiton-linux-x86_64.rpm"),
             tar_gz: exact("Ambiton-linux-x86_64.tar.gz"),
         },
-        verified: false,
+        hint: None,
+        verified: true,
     },
     AppInfo {
         id: AppId::Soundify,
@@ -195,16 +273,20 @@ static CATALOG: [AppInfo; 5] = [
         exe_windows: "Soundify.exe",
         exe_linux: "soundify",
         dirs_windows: &[DirTemplate::LocalAppData("Soundify")],
-        dirs_linux: &[DirTemplate::Absolute("/opt/soundify")],
-        linux_package_dir: "/opt/soundify",
+        dirs_linux: &[DirTemplate::Absolute("/usr/bin")],
+        linux_package_dir: "/usr/bin",
+        linux_package: "soundify",
+        version_rule: VersionRule::Part(2),
+        setup_kind: SetupKind::PerUser,
         assets: AssetPatterns {
             setup: exact("Soundify-setup.exe"),
             portable: None,
-            deb: None,
+            deb: exact("Soundify-amd64.deb"),
             rpm: None,
             tar_gz: exact("Soundify-linux-x86_64.tar.gz"),
         },
-        verified: false,
+        hint: Some("Close Musiton and other DAWs first: the plugins are replaced too"),
+        verified: true,
     },
     AppInfo {
         id: AppId::Timesaver,
@@ -216,6 +298,9 @@ static CATALOG: [AppInfo; 5] = [
         dirs_windows: &[DirTemplate::LocalAppData("Timesaver")],
         dirs_linux: &[DirTemplate::Absolute("/opt/timesaver")],
         linux_package_dir: "/opt/timesaver",
+        linux_package: "timesaver",
+        version_rule: VersionRule::Part(3),
+        setup_kind: SetupKind::PerUser,
         assets: AssetPatterns {
             setup: exact("Timesaver-setup.exe"),
             portable: exact("Timesaver-portable.zip"),
@@ -223,6 +308,53 @@ static CATALOG: [AppInfo; 5] = [
             rpm: exact("Timesaver-linux-x86_64.rpm"),
             tar_gz: exact("Timesaver-linux-x86_64.tar.gz"),
         },
+        hint: None,
+        verified: false,
+    },
+    AppInfo {
+        id: AppId::Knowlify,
+        name: "Knowlify",
+        repo: "spoerkfabian-oss/Knowlify",
+        description: "Notes and canvas",
+        exe_windows: "Knowlify.exe",
+        exe_linux: "knowlify",
+        dirs_windows: &[DirTemplate::LocalAppData("Knowlify")],
+        dirs_linux: &[DirTemplate::Absolute("/opt/knowlify")],
+        linux_package_dir: "/opt/knowlify",
+        linux_package: "knowlify",
+        version_rule: VersionRule::Part(3),
+        setup_kind: SetupKind::PerUser,
+        assets: AssetPatterns {
+            setup: exact("Knowlify-setup.exe"),
+            portable: exact("Knowlify-portable.zip"),
+            deb: exact("Knowlify-linux-amd64.deb"),
+            rpm: exact("Knowlify-linux-x86_64.rpm"),
+            tar_gz: exact("Knowlify-linux-x86_64.tar.gz"),
+        },
+        hint: None,
+        verified: false,
+    },
+    AppInfo {
+        id: AppId::SysMon,
+        name: "SysMon",
+        repo: "spoerkfabian-oss/SysMon",
+        description: "System monitor",
+        exe_windows: "SysMon.exe",
+        exe_linux: "sysmon",
+        dirs_windows: &[DirTemplate::LocalAppData("SysMon")],
+        dirs_linux: &[DirTemplate::Absolute("/opt/sysmon")],
+        linux_package_dir: "/opt/sysmon",
+        linux_package: "sysmon",
+        version_rule: VersionRule::Part(3),
+        setup_kind: SetupKind::PerUser,
+        assets: AssetPatterns {
+            setup: exact("SysMon-setup.exe"),
+            portable: exact("SysMon-portable.zip"),
+            deb: exact("SysMon-linux-amd64.deb"),
+            rpm: exact("SysMon-linux-x86_64.rpm"),
+            tar_gz: exact("SysMon-linux-x86_64.tar.gz"),
+        },
+        hint: None,
         verified: false,
     },
 ];
@@ -242,7 +374,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn five_apps_in_display_order() {
+    fn seven_apps_in_display_order() {
         let ids: Vec<AppId> = catalog().iter().map(|a| a.id).collect();
         assert_eq!(
             ids,
@@ -251,7 +383,9 @@ mod tests {
                 AppId::Musiton,
                 AppId::Ambiton,
                 AppId::Soundify,
-                AppId::Timesaver
+                AppId::Timesaver,
+                AppId::Knowlify,
+                AppId::SysMon
             ]
         );
     }
@@ -283,10 +417,30 @@ mod tests {
     }
 
     #[test]
-    fn only_musiton_is_verified() {
+    fn apps_without_releases_are_not_verified() {
         for a in catalog() {
-            assert_eq!(a.verified, a.id == AppId::Musiton, "{}", a.name);
+            let planned = matches!(a.id, AppId::Timesaver | AppId::Knowlify | AppId::SysMon);
+            assert_eq!(a.verified, !planned, "{}", a.name);
         }
+    }
+
+    #[test]
+    fn keys_are_unique() {
+        let keys: std::collections::HashSet<_> = catalog().iter().map(|a| a.id.key()).collect();
+        assert_eq!(keys.len(), catalog().len());
+    }
+
+    #[test]
+    fn package_versions_hold_the_build() {
+        let build = |id, version| app(id).unwrap().version_rule.build(version);
+        assert_eq!(build(AppId::Ungine, "0.44.0-build.120"), Some(120));
+        assert_eq!(build(AppId::Ungine, "0.44.0"), None);
+        assert_eq!(build(AppId::Musiton, "0.1.0.200"), Some(200));
+        assert_eq!(build(AppId::Musiton, "0.1.0"), None);
+        assert_eq!(build(AppId::Ambiton, "0.1.0.12"), Some(12));
+        assert_eq!(build(AppId::Soundify, "0.1.10"), Some(10));
+        assert_eq!(build(AppId::Soundify, "0.1.10-1"), Some(10));
+        assert_eq!(build(AppId::Soundify, "x"), None);
     }
 
     #[test]

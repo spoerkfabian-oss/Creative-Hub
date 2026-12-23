@@ -3,9 +3,73 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use hub_core::catalog::{catalog, DirTemplate, Platform};
-use hub_core::install::{Env, PackageSystem};
+use hub_core::catalog::{catalog, AppInfo, DirTemplate, Platform};
+use hub_core::install::{candidate_dirs, Env, Installed, PackageSystem};
+use hub_core::package::PackageError;
+use hub_core::release::Release;
+
+use crate::computer::Computer;
+use crate::job::{Installer, JobError, Progress};
+
+/// Steps of a made-up download.
+const STEPS: u64 = 40;
+
+/// Pretends to download, and "installs" by writing the new `build.txt` into the demo folder.
+#[derive(Debug)]
+pub struct DemoInstaller {
+    /// Pause between two steps of the download.
+    pub pause: Duration,
+}
+
+impl Installer for DemoInstaller {
+    fn install(
+        &self,
+        computer: &Computer,
+        app: &'static AppInfo,
+        release: &Release,
+        progress: &Progress,
+    ) -> Result<(), JobError> {
+        for step in 0..=STEPS {
+            progress.check()?;
+            progress.set(step * 1_000_000, STEPS * 1_000_000);
+            std::thread::sleep(self.pause);
+        }
+        progress.begin_install(false)?;
+        std::thread::sleep(self.pause * 20);
+        let dir = match computer.detect(app) {
+            Installed::Installed { dir, .. } => Some(dir),
+            Installed::NotInstalled => candidate_dirs(app, &computer.env, None).pop(),
+        };
+        if let Some(dir) = dir {
+            // Whatever the settings say: the demo must not touch a real app.
+            let own = [&computer.env.local_app_data, &computer.env.program_files];
+            if !own.into_iter().flatten().any(|base| dir.starts_with(base)) {
+                return Err(JobError::Other(
+                    "The demo changes only its own made-up apps".to_owned(),
+                ));
+            }
+            install(&dir, app.exe_windows).map_err(PackageError::Io)?;
+            if let Some(build) = release.version.build {
+                std::fs::write(dir.join("build.txt"), format!("{build}\n"))
+                    .map_err(PackageError::Io)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn start(&self, _program: &Path) -> io::Result<()> {
+        Err(io::Error::other("this is only the demo"))
+    }
+}
+
+/// The folder "Locate…" gives for `app` in the demo: an old portable copy. The user is not
+/// asked for a folder, so the demo never meets a real app.
+pub fn chosen_folder(root: &Path, app: &AppInfo) -> PathBuf {
+    let chosen = root.join("LocalAppData").join("Chosen by hand");
+    chosen.join(app.name)
+}
 
 /// Builds the fake install folders under `root` (removing earlier ones) and returns the
 /// computer they belong to. By catalog order, apps are installed with an old build, installed
@@ -37,6 +101,11 @@ pub fn prepare(root: &Path) -> io::Result<Env> {
             std::fs::write(base.join("uninstall.exe"), b"")?;
         }
     }
+    for app in catalog() {
+        let chosen = chosen_folder(root, app);
+        install(&chosen, app.exe_windows)?;
+        std::fs::write(chosen.join("build.txt"), "1\n")?;
+    }
     Ok(Env {
         platform: Platform::Windows,
         local_app_data: Some(local_app_data),
@@ -45,21 +114,26 @@ pub fn prepare(root: &Path) -> io::Result<Env> {
     })
 }
 
-/// An empty program file in `dir`.
+/// An empty program file `exe` in `dir`.
 fn install(dir: &Path, exe: &str) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(exe), b"")
+    let program = dir.join(exe);
+    std::fs::create_dir_all(program.parent().unwrap_or(dir))?;
+    std::fs::write(program, b"")
 }
 
 /// The demo's own folder: inside `%TEMP%` on Windows, `~/.cache` on Linux (never a shared
 /// `/tmp`).
 pub fn default_root() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("TEMP").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CACHE_HOME")
+    // An empty or relative folder would put the demo wherever the hub was started.
+    let dir = |var: &str| {
+        std::env::var_os(var)
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            .filter(|p| p.is_absolute())
+    };
+    let base = if cfg!(windows) {
+        dir("TEMP")
+    } else {
+        dir("XDG_CACHE_HOME").or_else(|| Some(dir("HOME")?.join(".cache")))
     }?;
     Some(base.join("creative-hub-demo"))
 }
@@ -75,7 +149,58 @@ mod tests {
         let env = prepare(&demo).unwrap();
         assert_eq!(env.platform, Platform::Windows);
         assert_eq!(env.local_app_data, Some(demo.join("LocalAppData")));
+        assert!(demo
+            .join("ProgramFiles/Ungine/bin/UngineEditor.exe")
+            .is_file());
         // Running it twice starts from a clean tree.
         assert_eq!(prepare(&demo).unwrap(), env);
+    }
+
+    #[test]
+    fn the_demo_never_touches_a_real_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("Ambiton.exe"), "mine").unwrap();
+        let env = prepare(&tmp.path().join("demo")).unwrap();
+        let computer = Computer::new(env, None, tmp.path().join("settings.json"));
+        let ambiton = hub_core::catalog::app(hub_core::catalog::AppId::Ambiton).unwrap();
+        let chosen = real.clone();
+        computer
+            .store()
+            .change(|s| s.set_folder(ambiton.id, chosen))
+            .unwrap();
+        let release = crate::view::tests::release(Some(12), None);
+        let demo = DemoInstaller {
+            pause: Duration::ZERO,
+        };
+        assert!(demo
+            .install(&computer, ambiton, &release, &Progress::default())
+            .is_err());
+        let program = std::fs::read_to_string(real.join("Ambiton.exe")).unwrap();
+        assert_eq!(program, "mine");
+    }
+
+    #[test]
+    fn a_demo_install_shows_up_with_its_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        let env = prepare(&root).unwrap();
+        let computer = Computer::new(env, None, root.join("settings.json"));
+        let ambiton = hub_core::catalog::app(hub_core::catalog::AppId::Ambiton).unwrap();
+        assert_eq!(computer.detect(ambiton), Installed::NotInstalled);
+        let release = crate::view::tests::release(Some(12), None);
+        let demo = DemoInstaller {
+            pause: Duration::ZERO,
+        };
+        demo.install(&computer, ambiton, &release, &Progress::default())
+            .unwrap();
+        assert!(matches!(
+            computer.detect(ambiton),
+            Installed::Installed {
+                build: Some(12),
+                ..
+            }
+        ));
     }
 }
