@@ -206,16 +206,19 @@ pub fn hub_update_ui(
             "Creative Hub build {ready} is installed: close this window and start it again"
         ));
     }
+    // The program that still runs from the last update must end before the next one.
+    let outdated =
+        own.status() == Some(Status::UpdateAvailable) && waits_for_restart(own, build).is_none();
     ui.horizontal(|ui| {
         let newest = own.release().and_then(|r| r.version.build);
-        if let (Some(newest), Some(Status::UpdateAvailable)) = (newest, own.status()) {
+        if let (Some(newest), true) = (newest, outdated) {
             ui.label(format!(
                 "Creative Hub build {newest} is out (you have build {build})"
             ));
         }
         match jobs.running {
             Some(job) if job.id == own.info.id => job_ui(ui, job, &mut actions),
-            running if own.status() == Some(Status::UpdateAvailable) => {
+            running if outdated => {
                 if !own.can_update(env) {
                     ui.weak("Installed by hand – update it yourself");
                 } else if ui
@@ -886,7 +889,9 @@ pub(crate) mod tests {
 
     #[test]
     fn an_updated_hub_asks_for_a_restart() {
-        let harness = run_own(own(portable(Some(42)), Ok(hub_release())), None, None);
+        let mut newer = hub_release();
+        newer.version.build = Some(43);
+        let harness = run_own(own(portable(Some(42)), Ok(newer)), None, None);
         harness.get_by_label(
             "Creative Hub build 42 is installed: close this window and start it again",
         );

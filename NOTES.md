@@ -36,7 +36,8 @@
 - Installs on Linux that no package manager lists are "Unmanaged": shown, never updated by the hub. On Windows a portable folder chosen by hand is updated only after the user agreed (`folder_agreed` in the settings).
 - The hourly check runs on egui's clock, so a minimized window may ask only when it is shown again.
 - Own update on Windows: always file by file from the portable `.zip`, also for a setup install. Windows lets the file of a running program be moved; a setup would run after the hub has closed, so nobody could report a failure.
-- A file exchange counts as finished when nothing is left in `new` and every old file has its successor; the program goes last. The old hub program is deleted by the next check after it has ended.
+- A file exchange counts as finished only once the file `finished` is written in the staging folder; without it the old files are put back. The program goes last. The old hub program is deleted by the next check after it has ended.
+- A hub in the same folder as an app is not updated: both would share one `build.txt`.
 - A hub built by hand (no `CREATIVE_HUB_BUILD`) never looks for its own updates.
 - `build.txt` may start with a UTF-8 BOM (Notepad, PowerShell 5).
 

@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 /// The staging folder inside the install folder.
 pub(crate) const STAGE: &str = ".creative-hub-update";
 
+/// The file in the staging folder that says that all new files are in place.
+const FINISHED: &str = "finished";
+
 /// Why files were not replaced.
 #[derive(Debug, thiserror::Error)]
 pub enum SwapError {
@@ -106,17 +109,23 @@ fn exchange(new: &Path, dir: &Path, stage: &Path, program: &Path) -> io::Result<
         make_parent(&place)?;
         std::fs::rename(staged.join(file), &place)?;
     }
-    // Every staged file is in its place, so from here on `recover` only cleans up. It does so
-    // later if this fails: Windows does not delete a program that still runs.
-    let _ = std::fs::remove_dir_all(stage);
+    // From here on `recover` only cleans up. It does so later if this fails: Windows does not
+    // delete a program that still runs.
+    std::fs::write(stage.join(FINISHED), b"")?;
+    let _ = clean_up(stage);
     Ok(())
 }
 
-/// Whether every new file is in its place. A staged file can also vanish without being moved (a
-/// virus scanner takes it away), so each old file must have its successor.
-fn finished(dir: &Path, new: &Path, old: &Path) -> io::Result<bool> {
-    let waiting = new.is_dir() && !files_in(new)?.is_empty();
-    Ok(!waiting && files_in(old)?.iter().all(|f| dir.join(f).is_file()))
+/// Removes the staging folder, the mark [`FINISHED`] last: without it, what is left would look
+/// like an exchange that was stopped midway.
+fn clean_up(stage: &Path) -> io::Result<()> {
+    for part in ["new", "added", "old"] {
+        match std::fs::remove_dir_all(stage.join(part)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    std::fs::remove_dir_all(stage)
 }
 
 /// Puts back the files of an exchange that was stopped midway and removes its leftovers.
@@ -126,9 +135,11 @@ pub fn recover(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     let (old, added) = (stage.join("old"), stage.join("added"));
-    let new = stage.join("new");
+    if stage.join(FINISHED).is_file() {
+        return clean_up(&stage);
+    }
     // Without `old` no file was moved yet.
-    if old.is_dir() && !finished(dir, &new, &old)? {
+    if old.is_dir() {
         if added.is_dir() {
             // Left behind, a new `build.txt` would make the old program look updated.
             for file in files_in(&added)? {
@@ -243,11 +254,27 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_rollback_goes_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        put(dir.join("App.exe"), "1");
+        put(dir.join("z.dll"), "2");
+        put(dir.join(STAGE).join("old/z.dll"), "1");
+        std::fs::create_dir_all(dir.join(STAGE).join("new")).unwrap();
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("z.dll")), "1");
+        assert!(!dir.join(STAGE).exists());
+    }
+
+    #[test]
     fn an_old_program_left_behind_is_cleaned_up_later() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("app");
         put(dir.join("App.exe"), "2");
         put(dir.join(STAGE).join("old/App.exe"), "1");
+        // Its successor was deleted since; that does not undo the update.
+        put(dir.join(STAGE).join("old/README.md"), "1");
+        put(dir.join(STAGE).join(FINISHED), "");
         recover(&dir).unwrap();
         assert_eq!(read(dir.join("App.exe")), "2");
         assert!(!dir.join(STAGE).exists());
@@ -279,7 +306,7 @@ mod tests {
         put(dir.join("a"), "2");
         put(dir.join("build.txt"), "2");
         put(dir.join(STAGE).join("old/a"), "1");
-        std::fs::create_dir_all(dir.join(STAGE).join("new/sub")).unwrap();
+        put(dir.join(STAGE).join(FINISHED), "");
         put(dir.join(STAGE).join("added/build.txt"), "");
         recover(dir).unwrap();
         assert_eq!(read(dir.join("a")), "2");

@@ -111,18 +111,25 @@ impl Computer {
     /// The running hub as an install; `found` is what its folder looks like.
     fn own_install(&self, hub: &OwnCopy, found: Installed) -> Installed {
         let dir = hub.program.parent().unwrap_or(Path::new("")).to_path_buf();
-        let own_name = hub.program == dir.join(HUB.program(self.env.platform));
+        let platform = self.env.platform;
+        let own_name = hub.program == dir.join(HUB.program(platform));
+        // Beside an app both would share one `build.txt`.
+        let shared = catalog()
+            .iter()
+            .any(|app| dir.join(app.program(platform)).is_file());
         match found {
-            Installed::Installed { build, kind, .. } if own_name => Installed::Installed {
-                dir,
-                build: build.or(Some(hub.build)),
-                // Never by a setup, see `HUB`.
-                kind: match self.env.platform {
-                    Platform::Windows => InstallKind::Portable,
-                    Platform::Linux => kind,
-                },
-            },
-            // A renamed copy: the update would put a second program beside it.
+            Installed::Installed { build, kind, .. } if own_name && !shared => {
+                Installed::Installed {
+                    dir,
+                    build: build.or(Some(hub.build)),
+                    // Never by a setup, see `HUB`.
+                    kind: match platform {
+                        Platform::Windows => InstallKind::Portable,
+                        Platform::Linux => kind,
+                    },
+                }
+            }
+            // Of a renamed copy the update would put a second program beside it.
             _ => Installed::Installed {
                 dir,
                 build: Some(hub.build),
@@ -194,8 +201,22 @@ mod tests {
         let build = Some(7);
         assert_eq!(
             computer.detect(&HUB),
-            Installed::Installed { dir, build, kind }
+            Installed::Installed {
+                dir: dir.clone(),
+                build,
+                kind
+            }
         );
         assert!(computer.checked().any(|a| a.id == AppId::Hub));
+
+        // Another app in the same folder: its `build.txt` is not the hub's.
+        std::fs::write(dir.join("Musiton.exe"), "").unwrap();
+        std::fs::write(dir.join("build.txt"), "60").unwrap();
+        let kind = InstallKind::Unmanaged;
+        let build = Some(7);
+        assert_eq!(
+            computer.detect(&HUB),
+            Installed::Installed { dir, build, kind }
+        );
     }
 }
