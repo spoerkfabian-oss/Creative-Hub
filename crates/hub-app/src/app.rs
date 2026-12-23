@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use hub_core::catalog::{catalog, AppId, Platform};
+use hub_core::catalog::{catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
 use hub_core::source::{FetchError, ReleaseSource};
 
@@ -45,6 +45,8 @@ pub struct Services {
 /// The launcher window's state.
 pub struct HubApp {
     cards: Vec<AppCard>,
+    /// The hub itself, shown only when there is something to say.
+    own: AppCard,
     services: Services,
     reply: Reply,
     rx: mpsc::Receiver<Msg>,
@@ -100,6 +102,7 @@ impl HubApp {
         );
         HubApp {
             cards: catalog().iter().map(AppCard::checking).collect(),
+            own: AppCard::checking(&HUB),
             services,
             reply,
             rx,
@@ -121,9 +124,10 @@ impl HubApp {
         self
     }
 
-    /// The card of `id`.
+    /// The card of `id`, the hub's own included.
     fn card(&mut self, id: AppId) -> Option<&mut AppCard> {
-        self.cards.iter_mut().find(|c| c.info.id == id)
+        let own = std::iter::once(&mut self.own);
+        own.chain(&mut self.cards).find(|c| c.info.id == id)
     }
 
     /// Puts the background results that arrived into the cards.
@@ -152,6 +156,12 @@ impl HubApp {
                     let updated = result.is_ok();
                     card.message = result.err().map(|e| e.to_string());
                     self.job_ended(updated);
+                    if updated && id == HUB.id {
+                        // The helper waits for this to install the new hub and start it.
+                        self.reply
+                            .ctx
+                            .send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 }
                 Msg::Problem(_, text) => card.message = Some(text),
             }
@@ -263,7 +273,7 @@ impl HubApp {
         if self.job.is_some() {
             return;
         }
-        for card in &mut self.cards {
+        for card in self.cards.iter_mut().chain([&mut self.own]) {
             card.installed = None;
             card.latest = None;
             card.message = None;
@@ -281,7 +291,11 @@ impl HubApp {
     fn check_hourly(&mut self, now: f64) {
         if now >= self.next_check {
             self.next_check = now + CHECK_INTERVAL;
-            check_releases(self.services.source.clone(), self.reply.clone());
+            check_releases(
+                self.services.source.clone(),
+                &self.services.computer,
+                self.reply.clone(),
+            );
         }
     }
 
@@ -404,16 +418,20 @@ impl HubApp {
 }
 
 impl eframe::App for HubApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    // Also called while the window is minimized, when nothing is drawn.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain();
-        let ctx = ui.ctx().clone();
-        self.guard_close(&ctx);
+        self.guard_close(ctx);
         let now = ctx.input(|i| i.time);
         self.check_hourly(now);
         ctx.request_repaint_after(Duration::from_secs_f64(self.next_check - now));
         if self.job.is_some() {
             ctx.request_repaint_after(PROGRESS_INTERVAL);
         }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         if let Some(notice) = &self.notice {
             egui::Panel::bottom("notice").show(ui, |ui| {
                 ui.label(notice);
@@ -425,7 +443,13 @@ impl eframe::App for HubApp {
                     running: self.job_view(),
                     waiting: self.waiting(),
                 };
-                hub_ui(ui, &self.cards, &self.services.computer.env, jobs)
+                hub_ui(
+                    ui,
+                    &self.cards,
+                    &self.own,
+                    &self.services.computer.env,
+                    jobs,
+                )
             })
             .inner;
         for action in actions {
@@ -534,6 +558,33 @@ mod tests {
             message,
             Some("Please close Musiton.exe first, then try again")
         );
+    }
+
+    #[test]
+    fn the_window_closes_once_the_hubs_own_update_waits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.own.installed = Some(portable(Some(1)));
+        app.own.latest = Some(Ok(release(Some(2), None)));
+        let closes = |app: &mut HubApp, result: Result<(), JobError>| {
+            let ctx = app.reply.ctx.clone();
+            ctx.begin_pass(egui::RawInput::default());
+            app.reply.tx = mpsc::channel().0;
+            app.execute(Action::Update(HUB.id));
+            // Nothing else runs meanwhile.
+            app.execute(Action::Update(AppId::Musiton));
+            assert_eq!(app.job_view().map(|j| j.id), Some(HUB.id));
+            end_job(app, result);
+            let mut output = ctx.end_pass();
+            // Nothing is drawn here.
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        };
+        assert!(!closes(&mut app, Err(JobError::Cancelled)));
+        assert_eq!(app.own.message.as_deref(), Some("Cancelled"));
+        assert!(closes(&mut app, Ok(())));
     }
 
     #[test]

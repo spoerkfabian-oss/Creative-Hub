@@ -143,8 +143,15 @@ pub struct Jobs<'a> {
     pub waiting: &'a [AppId],
 }
 
-/// Draws the header and all cards; returns the actions the user triggered this frame.
-pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -> Vec<Action> {
+/// Draws the header, the hub's `own` update and all cards; returns the actions the user
+/// triggered this frame.
+pub fn hub_ui(
+    ui: &mut egui::Ui,
+    cards: &[AppCard],
+    own: &AppCard,
+    env: &Env,
+    jobs: Jobs<'_>,
+) -> Vec<Action> {
     let mut actions = Vec::new();
     ui.horizontal(|ui| {
         ui.heading("Creative Hub");
@@ -167,6 +174,7 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
         });
     });
     ui.add_space(6.0);
+    own_ui(ui, own, env, jobs, &mut actions);
     egui::ScrollArea::vertical().show(ui, |ui| {
         for card in cards {
             card_ui(ui, card, env, jobs, &mut actions);
@@ -174,6 +182,44 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
         }
     });
     actions
+}
+
+/// The hub's own update; draws nothing while there is nothing to say.
+fn own_ui(ui: &mut egui::Ui, own: &AppCard, env: &Env, jobs: Jobs<'_>, actions: &mut Vec<Action>) {
+    let id = own.info.id;
+    let running = jobs.running.filter(|job| job.id == id);
+    let newer = own
+        .release()
+        .filter(|_| own.status() == Some(Status::UpdateAvailable));
+    if running.is_none() && newer.is_none() && own.message.is_none() {
+        return;
+    }
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if let Some(release) = newer {
+            let text = format!("Creative Hub {} is out", release.version.label());
+            ui.label(egui::RichText::new(text).strong());
+            if !release.notes.is_empty() {
+                ui.weak(&release.notes);
+            }
+        }
+        ui.horizontal(|ui| {
+            if let Some(job) = running {
+                job_ui(ui, job, actions);
+            } else if own.can_update(env) {
+                let button = egui::Button::new("Update and restart");
+                if ui.add_enabled(jobs.running.is_none(), button).clicked() {
+                    actions.push(Action::Update(id));
+                }
+            } else if newer.is_some() {
+                ui.weak("This copy cannot update itself: install the new one from GitHub");
+            }
+        });
+        if let Some(message) = &own.message {
+            ui.colored_label(ui.visuals().warn_fg_color, message);
+        }
+    });
+    ui.add_space(4.0);
 }
 
 /// One app's card.
@@ -362,7 +408,7 @@ pub(crate) mod tests {
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
     use hub_core::catalog::{
-        AssetPattern, AssetPatterns, DirTemplate, Platform, SetupKind, VersionRule,
+        AssetPattern, AssetPatterns, DirTemplate, Platform, SetupKind, VersionRule, HUB,
     };
     use hub_core::install::PackageSystem;
     use hub_core::release::ReleaseVersion;
@@ -465,10 +511,21 @@ pub(crate) mod tests {
         waiting: &'static [AppId],
         click: Option<&str>,
     ) -> Harness<'static, Vec<Action>> {
+        run_with_own(cards, AppCard::checking(&HUB), running, waiting, click)
+    }
+
+    /// [`run_with_jobs`] with this card of the hub itself.
+    fn run_with_own(
+        cards: Vec<AppCard>,
+        own: AppCard,
+        running: Option<JobView>,
+        waiting: &'static [AppId],
+        click: Option<&str>,
+    ) -> Harness<'static, Vec<Action>> {
         let env = env();
         let mut harness = Harness::new_ui_state(
             move |ui, actions: &mut Vec<Action>| {
-                actions.extend(hub_ui(ui, &cards, &env, Jobs { running, waiting }))
+                actions.extend(hub_ui(ui, &cards, &own, &env, Jobs { running, waiting }))
             },
             Vec::new(),
         );
@@ -726,6 +783,46 @@ pub(crate) mod tests {
         for hidden in ["Update", "Start"] {
             assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
         }
+    }
+
+    #[test]
+    fn the_hub_offers_its_own_update() {
+        let own = |kind, build| {
+            let mut release = release(Some(build), None);
+            release.assets = vec![asset("CreativeHub-portable.zip")];
+            AppCard {
+                installed: Some(Installed::Installed {
+                    dir: PathBuf::from("hub"),
+                    build: Some(1),
+                    kind,
+                }),
+                latest: Some(Ok(release)),
+                ..AppCard::checking(&HUB)
+            }
+        };
+        let label = "Update and restart";
+        let new = own(InstallKind::Portable, 2);
+        let harness = run_with_own(Vec::new(), new.clone(), None, &[], Some(label));
+        assert_eq!(harness.state(), &vec![Action::Update(HUB.id)]);
+        harness.get_by_label("Creative Hub build 2 is out");
+        // "Update all" is for the apps.
+        assert!(harness.query_by_label("Update all").is_none());
+
+        // Not while an app is being installed.
+        let other = job(AppId::Ungine, Stage::Downloading);
+        let harness = run_with_own(Vec::new(), new.clone(), other, &[], Some(label));
+        assert!(harness.state().is_empty());
+        let itself = job(HUB.id, Stage::Downloading);
+        let harness = run_with_own(Vec::new(), new, itself, &[], Some("Cancel"));
+        assert_eq!(harness.state(), &vec![Action::Cancel(HUB.id)]);
+
+        let by_hand = own(InstallKind::Unmanaged, 2);
+        let harness = run_with_own(Vec::new(), by_hand, None, &[], None);
+        harness.get_by_label("This copy cannot update itself: install the new one from GitHub");
+        assert!(harness.query_by_label(label).is_none());
+        let same = own(InstallKind::Portable, 1);
+        let harness = run_with_own(Vec::new(), same, None, &[], None);
+        assert!(harness.query_by_label(label).is_none());
     }
 
     #[test]

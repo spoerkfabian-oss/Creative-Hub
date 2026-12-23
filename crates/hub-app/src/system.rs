@@ -1,17 +1,19 @@
 //! The real system: downloads, running programs, installers.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use hub_core::catalog::AppInfo;
+use hub_core::catalog::{AppInfo, HUB};
 use hub_core::command::CommandLine;
 use hub_core::release::Release;
 use hub_core::running::Process;
 
 use crate::computer::Computer;
 use crate::job::{install, Installer, JobError, Progress, System};
+use crate::own_update;
 
 /// How long the server may stay silent.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -117,22 +119,11 @@ impl System for RealSystem {
         }
         Ok(run.status()?.code())
     }
-}
 
-impl Installer for RealSystem {
-    fn install(
-        &self,
-        computer: &Computer,
-        app: &'static AppInfo,
-        release: &Release,
-        progress: &Progress,
-    ) -> Result<(), JobError> {
-        install(self, computer, app, release, progress)
-    }
-
-    fn start(&self, program: &Path) -> std::io::Result<()> {
+    fn launch(&self, program: &Path, args: &[OsString]) -> std::io::Result<()> {
         let mut run = Command::new(program);
-        run.stdin(Stdio::null())
+        run.args(args)
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -149,6 +140,27 @@ impl Installer for RealSystem {
         // Waited for, so no finished process is left behind.
         std::thread::spawn(move || child.wait());
         Ok(())
+    }
+}
+
+impl Installer for RealSystem {
+    fn install(
+        &self,
+        computer: &Computer,
+        app: &'static AppInfo,
+        release: &Release,
+        progress: &Progress,
+    ) -> Result<(), JobError> {
+        if app.id == HUB.id {
+            let exe = std::env::current_exe()
+                .map_err(|e| JobError::Other(format!("The program file is unknown: {e}")))?;
+            return own_update::prepare(self, computer, release, progress, &exe);
+        }
+        install(self, computer, app, release, progress)
+    }
+
+    fn start(&self, program: &Path) -> std::io::Result<()> {
+        self.launch(program, &[])
     }
 }
 

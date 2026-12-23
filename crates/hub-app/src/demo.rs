@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hub_core::catalog::{catalog, AppInfo, DirTemplate, Platform};
+use hub_core::catalog::{catalog, AppInfo, DirTemplate, Platform, HUB};
 use hub_core::install::{candidate_dirs, Env, Installed, PackageSystem};
 use hub_core::package::PackageError;
 use hub_core::release::Release;
@@ -35,6 +35,11 @@ impl Installer for DemoInstaller {
             progress.check()?;
             progress.set(step * 1_000_000, STEPS * 1_000_000);
             std::thread::sleep(self.pause);
+        }
+        if app.id == HUB.id {
+            return Err(JobError::Other(
+                "The demo does not replace Creative Hub itself".to_owned(),
+            ));
         }
         progress.begin_install(false)?;
         std::thread::sleep(self.pause * 20);
@@ -71,6 +76,11 @@ pub fn chosen_folder(root: &Path, app: &AppInfo) -> PathBuf {
     chosen.join(app.name)
 }
 
+/// The folder of the demo's made-up old hub.
+pub fn own_folder(root: &Path) -> PathBuf {
+    root.join("LocalAppData").join(HUB.name)
+}
+
 /// Builds the fake install folders under `root` (removing earlier ones) and returns the
 /// computer they belong to. By catalog order, apps are installed with an old build, installed
 /// without `build.txt`, or not installed; apps without a portable download as Setup installs.
@@ -101,6 +111,7 @@ pub fn prepare(root: &Path) -> io::Result<Env> {
             std::fs::write(base.join("uninstall.exe"), b"")?;
         }
     }
+    install(&own_folder(root), HUB.exe_windows)?;
     for app in catalog() {
         let chosen = chosen_folder(root, app);
         install(&chosen, app.exe_windows)?;

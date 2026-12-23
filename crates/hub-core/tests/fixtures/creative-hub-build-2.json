@@ -1,0 +1,26 @@
+{
+  "tag_name": "build-2",
+  "body": "The hub can update itself.",
+  "assets": [
+    {
+      "name": "CreativeHub-setup.exe",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Creative-Hub/releases/download/build-2/CreativeHub-setup.exe",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "CreativeHub-portable.zip",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Creative-Hub/releases/download/build-2/CreativeHub-portable.zip",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "name": "CreativeHub-linux-amd64.deb",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Creative-Hub/releases/download/build-2/CreativeHub-linux-amd64.deb",
+      "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "name": "CreativeHub-linux-x86_64.rpm",
+      "browser_download_url": "https://github.com/spoerkfabian-oss/Creative-Hub/releases/download/build-2/CreativeHub-linux-x86_64.rpm",
+      "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ]
+}

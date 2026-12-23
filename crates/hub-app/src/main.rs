@@ -3,6 +3,9 @@
 //! `--demo` shows stored release answers and made-up installs (no network);
 //! `--screenshot <file.png>` saves the first complete frame and quits.
 
+// No console window next to the released program; a debug build keeps it for messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -12,6 +15,7 @@ use hub_app::app::{HubApp, Services};
 use hub_app::computer::Computer;
 use hub_app::demo::DemoInstaller;
 use hub_app::github::GithubSource;
+use hub_app::own_update;
 use hub_app::system::RealSystem;
 use hub_app::worker::FolderPicker;
 use hub_core::source::MockSource;
@@ -57,7 +61,8 @@ fn demo_services() -> anyhow::Result<Services> {
     let root = hub_app::demo::default_root().context("no folder for the demo")?;
     let env = hub_app::demo::prepare(&root)
         .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
-    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"));
+    let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"))
+        .with_own(hub_app::demo::own_folder(&root), Some(1));
     Ok(Services {
         source: Arc::new(MockSource::demo()),
         computer: Arc::new(computer),
@@ -65,6 +70,17 @@ fn demo_services() -> anyhow::Result<Services> {
             pause: Duration::from_millis(50),
         }),
         pick_folder: Arc::new(move |app| Some(hub_app::demo::chosen_folder(&root, app))),
+    })
+}
+
+/// This computer, with the running hub on it.
+fn real_computer() -> anyhow::Result<Computer> {
+    let computer = Computer::real().context("your home folder is unknown")?;
+    let exe = std::env::current_exe().ok();
+    // Without its folder the hub only does not update itself.
+    Ok(match exe.as_deref().and_then(Path::parent) {
+        Some(dir) => computer.with_own(dir.to_path_buf(), own_update::current_build()),
+        None => computer,
     })
 }
 
@@ -77,14 +93,43 @@ fn folder_dialog() -> FolderPicker {
     })
 }
 
+/// Tells the user why the program ends: in a window where it has no console.
 fn main() -> anyhow::Result<()> {
+    let result = run();
+    if let (Err(e), true) = (&result, cfg!(all(windows, not(debug_assertions)))) {
+        show_message(&format!("{e:#}"));
+    }
+    result
+}
+
+/// Shows `text` in the system's own window.
+fn show_message(text: &str) {
+    rfd::MessageDialog::new()
+        .set_title("Creative Hub")
+        .set_description(text)
+        .show();
+}
+
+/// The whole program: the window, or the helper of the hub's own update.
+fn run() -> anyhow::Result<()> {
+    let mut raw = std::env::args_os().skip(1);
+    if raw.next().is_some_and(|arg| arg == own_update::APPLY) {
+        return own_update::run_helper(raw);
+    }
     let args = parse_args(std::env::args().skip(1))?;
     let services = if args.demo {
         demo_services()?
     } else {
+        let computer = real_computer()?;
+        if computer.own_update_runs() {
+            // No window to click away: the helper waits until every hub is closed, and starts
+            // the new one itself.
+            eprintln!("Creative Hub is being updated and starts by itself afterwards.");
+            return Ok(());
+        }
         Services {
             source: Arc::new(GithubSource::default()),
-            computer: Arc::new(Computer::real().context("your home folder is unknown")?),
+            computer: Arc::new(computer),
             installer: Arc::new(RealSystem::default()),
             pick_folder: folder_dialog(),
         }

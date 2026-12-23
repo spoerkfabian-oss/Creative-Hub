@@ -1,5 +1,6 @@
 //! Installing or updating one app: download, check, install, look at the result.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
@@ -118,6 +119,8 @@ pub trait System: Send + Sync {
     fn download(&self, url: &str, file: &Path, progress: &Progress) -> Result<(), JobError>;
     /// Runs a program to its end; its exit code (`None` = stopped).
     fn run(&self, command: &CommandLine) -> std::io::Result<Option<i32>>;
+    /// Starts a program that goes on when the hub closes.
+    fn launch(&self, program: &Path, args: &[OsString]) -> std::io::Result<()>;
 }
 
 /// Installs and starts apps: for real, or made up for the demo. Both take a while: call them
@@ -173,7 +176,7 @@ fn check_closed(
 }
 
 /// The checksum `asset` must have; asks for the release's checksum list if GitHub gave none.
-fn checksum(
+pub(crate) fn checksum(
     system: &dyn System,
     app: &AppInfo,
     release: &Release,
@@ -234,7 +237,7 @@ pub fn install(
 }
 
 /// Removes the folder `dir` with everything in it, if it exists.
-fn clear(dir: &Path) -> Result<(), JobError> {
+pub(crate) fn clear(dir: &Path) -> Result<(), JobError> {
     match std::fs::remove_dir_all(dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(PackageError::Io(e).into()),
         _ => Ok(()),
@@ -258,34 +261,46 @@ fn install_in(
     let file = work.join(&asset.name);
     system.download(&asset.url, &file, progress)?;
     verify(&file, &sha256)?;
+    put_in_place(system, computer, app, before, &file, &|prompt| {
+        // The download took a while: the user may have started the app meanwhile.
+        check_closed(system, computer, app, before)?;
+        progress.begin_install(prompt)
+    })?;
+    confirm(computer, app, release, chosen.as_deref())
+}
+
+/// Installs the checked `file` over `before`. `ready` is asked right before anything changes;
+/// it gets whether the system will ask the user for permission.
+pub(crate) fn put_in_place(
+    system: &dyn System,
+    computer: &Computer,
+    app: &AppInfo,
+    before: &Installed,
+    file: &Path,
+    ready: &dyn Fn(bool) -> Result<(), JobError>,
+) -> Result<(), JobError> {
     let (dir, kind) = match before {
         Installed::Installed { dir, kind, .. } => (Some(dir.as_path()), Some(*kind)),
         Installed::NotInstalled => (None, None),
     };
     if let (Some(InstallKind::Portable), Some(dir)) = (kind, dir) {
-        let new = unpack(
-            &file,
-            &work.join("files"),
-            app.program(computer.env.platform),
-        )?;
-        // The download took a while: the user may have started the app meanwhile.
-        check_closed(system, computer, app, before)?;
-        progress.begin_install(false)?;
+        let files = file.with_file_name("files");
+        let new = unpack(file, &files, app.program(computer.env.platform))?;
+        ready(false)?;
         replace_files(&new, dir).map_err(|e| JobError::Other(format!("Update failed: {e}")))?;
     } else {
         let command = match computer.env.platform {
-            Platform::Windows => Some(setup(app.setup_kind, &file, dir, &system_root())),
+            Platform::Windows => Some(setup(app.setup_kind, file, dir, &system_root())),
             Platform::Linux => {
                 let system = match kind {
                     Some(InstallKind::LinuxPackage(system)) => system,
                     _ => computer.env.package_system,
                 };
-                linux_package(system, &file)
+                linux_package(system, file)
             }
         }
         .ok_or_else(|| JobError::Other("This system has no package manager".to_owned()))?;
-        check_closed(system, computer, app, before)?;
-        progress.begin_install(true)?;
+        ready(true)?;
         let code = system
             .run(&command)
             .map_err(|e| JobError::Other(format!("The installer could not be started: {e}")))?;
@@ -293,7 +308,7 @@ fn install_in(
             return Err(JobError::Other(text));
         }
     }
-    confirm(computer, app, release, chosen.as_deref())
+    Ok(())
 }
 
 /// The Windows folder.
@@ -347,7 +362,7 @@ fn confirm(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Write;
     use std::sync::Mutex;
 
@@ -360,15 +375,17 @@ mod tests {
 
     /// A made-up system: `file` is what every download gives.
     #[derive(Default)]
-    struct Fake {
-        file: Vec<u8>,
+    pub(crate) struct Fake {
+        pub(crate) file: Vec<u8>,
         /// One list of running programs per question; the last one stays.
-        running: Mutex<Vec<Vec<Process>>>,
+        pub(crate) running: Mutex<Vec<Vec<Process>>>,
         /// Files a setup writes.
-        writes: Vec<(PathBuf, &'static str)>,
-        code: Option<i32>,
-        cancel: bool,
-        commands: Mutex<Vec<CommandLine>>,
+        pub(crate) writes: Vec<(PathBuf, &'static str)>,
+        pub(crate) code: Option<i32>,
+        pub(crate) cancel: bool,
+        pub(crate) commands: Mutex<Vec<CommandLine>>,
+        /// Arguments of the programs started.
+        pub(crate) launched: Mutex<Vec<Vec<OsString>>>,
     }
 
     impl System for Fake {
@@ -398,14 +415,20 @@ mod tests {
             }
             Ok(self.code)
         }
+
+        fn launch(&self, program: &Path, args: &[OsString]) -> std::io::Result<()> {
+            assert!(program.is_file(), "the helper is not there");
+            self.launched.lock().unwrap().push(args.to_vec());
+            Ok(())
+        }
     }
 
-    fn sha256(bytes: &[u8]) -> String {
+    pub(crate) fn sha256(bytes: &[u8]) -> String {
         let hash = Sha256::digest(bytes);
         hash.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+    pub(crate) fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, content) in files {
             zip.start_file(*name, zip::write::SimpleFileOptions::default())

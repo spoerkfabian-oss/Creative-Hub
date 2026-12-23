@@ -20,6 +20,7 @@ crates/
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
    ├─ job.rs       # one install or update from download to result; System and Installer traits
+   ├─ own_update.rs # the hub's own update: download, helper program, restart
    ├─ system.rs    # RealSystem: download, process list, running installers
    ├─ computer.rs  # Computer: environment, settings and download folder for the workers
    ├─ github.rs    # GithubSource (api.github.com, one ureq agent, 10 s timeout)
@@ -58,5 +59,12 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 9. The package manager is found per app: the one that lists the app updates it. A fresh install
    uses the system's own (Debian-like only if dpkg lists `base-files`).
 10. Apps with `verified: false` are shown but never installed or updated.
-11. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+11. The hub's own update (`own_update.rs`): the hub is `HUB`, an `AppInfo` outside the catalog,
+    installed where it runs from; its build is compiled in (`CREATIVE_HUB_BUILD`; without it the
+    hub does not update itself). The job downloads and checks the new version, starts a copy of
+    the program as `creative-hub-updater --apply-update <file> <sha256> <folder>` and closes the
+    window. The helper waits until no hub runs, checks the SHA-256 again, installs by the same
+    rules as any app and starts the hub. A problem is left as a note that the next hub shows. A
+    hub opened while the helper works ends at once, so that it does not hold up the update.
+12. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

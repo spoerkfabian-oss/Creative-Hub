@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc::Sender, Arc};
 
-use hub_core::catalog::{catalog, AppId, AppInfo};
+use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::Installed;
 use hub_core::release::Release;
 use hub_core::source::{FetchError, ReleaseSource};
@@ -49,8 +49,12 @@ impl Reply {
 /// Starts checking every app.
 pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: Reply) {
     std::thread::spawn(move || {
+        if let Some(text) = computer.take_own_problem() {
+            reply.send(Msg::Problem(AppId::CreativeHub, text));
+        }
+        computer.clear_own_download();
         computer.recover();
-        for app in catalog() {
+        for app in computer.apps() {
             let (source, computer, reply) = (source.clone(), computer.clone(), reply.clone());
             std::thread::spawn(move || {
                 reply.send(Msg::Local(app.id, computer.detect(app)));
@@ -61,8 +65,8 @@ pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: R
 }
 
 /// Asks only for the newest releases, while the cards stay as they are.
-pub fn check_releases(source: Arc<dyn ReleaseSource>, reply: Reply) {
-    for app in catalog() {
+pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Computer, reply: Reply) {
+    for app in computer.apps() {
         let (source, reply) = (source.clone(), reply.clone());
         std::thread::spawn(move || {
             reply.send(Msg::Latest(app.id, source.latest(app.repo)));
@@ -142,7 +146,7 @@ fn install_folder(picked: &Path, program: &str) -> Option<PathBuf> {
 mod tests {
     use std::sync::{mpsc, Mutex};
 
-    use hub_core::catalog::app;
+    use hub_core::catalog::{app, catalog};
 
     use super::*;
     use crate::view::tests::{env, release};
@@ -200,10 +204,34 @@ mod tests {
 
     #[test]
     fn a_release_check_leaves_the_local_status_alone() {
+        let tmp = tempfile::tempdir().unwrap();
         let source = Arc::new(Recorder::default());
-        let msgs = messages(|reply| check_releases(source, reply));
+        let computer = computer(tmp.path());
+        let msgs = messages(|reply| check_releases(source, &computer, reply));
         assert_eq!(msgs.len(), catalog().len());
         assert!(msgs.iter().all(|m| matches!(m, Msg::Latest(_, Ok(_)))));
+    }
+
+    #[test]
+    fn a_released_hub_looks_after_itself_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        let computer = Computer::new(env(), Some(tmp.path().join("work")), file)
+            .with_own(tmp.path().to_path_buf(), Some(3));
+        drop(computer.lock_work_dir().unwrap());
+        computer.note_own_problem("why");
+        let computer = Arc::new(computer);
+        let run = || {
+            let source = Arc::new(Recorder::default());
+            let msgs = messages(|reply| refresh(source, computer.clone(), reply));
+            let own = |m: &Msg| matches!(m, Msg::Latest(AppId::CreativeHub, Ok(_)));
+            assert!(msgs.iter().any(own));
+            let told = |m: &Msg| matches!(m, Msg::Problem(AppId::CreativeHub, t) if t == "why");
+            msgs.iter().any(told)
+        };
+        // The problem of the last update is told once.
+        assert!(run());
+        assert!(!run());
     }
 
     #[test]

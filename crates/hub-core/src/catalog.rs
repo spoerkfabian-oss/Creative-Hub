@@ -17,6 +17,8 @@ pub enum AppId {
     Knowlify,
     /// System monitor.
     SysMon,
+    /// The hub itself; not in the catalog.
+    CreativeHub,
 }
 
 impl AppId {
@@ -30,6 +32,7 @@ impl AppId {
             AppId::Timesaver => "timesaver",
             AppId::Knowlify => "knowlify",
             AppId::SysMon => "sysmon",
+            AppId::CreativeHub => "creative-hub",
         }
     }
 }
@@ -358,6 +361,31 @@ static CATALOG: [AppInfo; 7] = [
         verified: false,
     },
 ];
+
+/// The hub itself, for its own update. Its folder is the one it runs from.
+pub static HUB: AppInfo = AppInfo {
+    id: AppId::CreativeHub,
+    name: "Creative Hub",
+    repo: "spoerkfabian-oss/Creative-Hub",
+    description: "Launcher",
+    exe_windows: "creative-hub.exe",
+    exe_linux: "creative-hub",
+    dirs_windows: &[],
+    dirs_linux: &[],
+    linux_package_dir: "/opt/creative-hub",
+    linux_package: "creative-hub",
+    version_rule: VersionRule::Part(3),
+    setup_kind: SetupKind::PerUser,
+    assets: AssetPatterns {
+        setup: exact("CreativeHub-setup.exe"),
+        portable: exact("CreativeHub-portable.zip"),
+        deb: exact("CreativeHub-linux-amd64.deb"),
+        rpm: exact("CreativeHub-linux-x86_64.rpm"),
+        tar_gz: exact("CreativeHub-linux-x86_64.tar.gz"),
+    },
+    hint: None,
+    verified: true,
+};
 
 /// All apps, in display order.
 pub fn catalog() -> &'static [AppInfo] {

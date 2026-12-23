@@ -6,11 +6,11 @@
 | 1 | Cards, local status, release query | done |
 | 2 | Start, install, update (one app) | built, trial on real computers open |
 | 3 | Update all | done |
-| 4 | Hub self-updater | open |
+| 4 | Hub self-updater | built, trial with the first releases open |
 | 5 | Installer workflows | open |
 
 A phase starts only when every box of the phase before it is ticked. (Phase 3 was started before
-the trial of phase 2 on real computers, at the owner's request.)
+the trial of phase 2 on real computers, at the owner's request; so was phase 4.)
 
 ## Phase 0 – Setup and CI
 - [x] Workspace `hub-core` + `hub-app` (binary `creative-hub`), pinned Rust, licences
@@ -36,7 +36,8 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] One app after the other, progress on each card; one failure does not stop the rest
 
 ## Phase 4 – Hub self-updater
-- [ ] The hub updates itself like Musiton does
+- [x] The hub updates itself like Musiton does: offer, download with SHA-256, close, install, start again
+- [ ] Tried with two real releases (needs phase 5): Windows setup and portable, `.deb`, `.rpm`
 
 ## Phase 5 – Installer workflows
 - [ ] `CreativeHub-setup.exe`, `CreativeHub-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`; `build.txt` next to the program

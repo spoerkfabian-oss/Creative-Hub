@@ -39,6 +39,12 @@ fn files_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// Whether `file` is a Windows program.
+fn is_program(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
+
 /// Creates the folder that will hold `file`.
 fn make_parent(file: &Path) -> io::Result<()> {
     match file.parent() {
@@ -59,7 +65,9 @@ pub fn replace_files(new: &Path, dir: &Path) -> Result<(), SwapError> {
 
 /// The exchange of [`replace_files`]; an error leaves the work to [`recover`].
 fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
-    let files = files_in(new)?;
+    let mut files = files_in(new)?;
+    // Programs last: stopped before them, the old program still starts.
+    files.sort_by_key(|file| is_program(file));
     let (staged, old, added) = (stage.join("new"), stage.join("old"), stage.join("added"));
     for file in &files {
         let to = staged.join(file);
@@ -105,6 +113,13 @@ pub fn recover(dir: &Path) -> io::Result<()> {
     let (old, added) = (stage.join("old"), stage.join("added"));
     // Without `old` no file was moved yet, or all were.
     if old.is_dir() {
+        // Programs first: one that runs cannot be put back on Windows. Then nothing else is
+        // touched either, and the files of the new version stay together.
+        let mut files = files_in(&old)?;
+        files.sort_by_key(|file| !is_program(file));
+        for file in files {
+            std::fs::rename(old.join(&file), dir.join(&file))?;
+        }
         if added.is_dir() {
             // Left behind, a new `build.txt` would make the old program look updated.
             for file in files_in(&added)? {
@@ -113,9 +128,6 @@ pub fn recover(dir: &Path) -> io::Result<()> {
                     std::fs::remove_file(file)?;
                 }
             }
-        }
-        for file in files_in(&old)? {
-            std::fs::rename(old.join(&file), dir.join(&file))?;
         }
     }
     std::fs::remove_dir_all(stage)

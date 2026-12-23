@@ -7,11 +7,15 @@
 - 2026-12-23: Phase 3 starts before the trial of phase 2 on real computers.
 - 2026-12-23: The hub asks before it first updates a Windows folder chosen by hand; it looks for new builds by itself; "Update all" leaves out unknown builds.
 
+- 2026-12-23: Phase 4 starts before the trial of phase 2 on real computers.
+
 ## Contracts with the app projects
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
 - Releases are tagged `build-<n>`; Ungine also publishes `v<version>` releases. SHA-256 comes from GitHub's asset `digest`, or from a `SHA256SUMS`/`SHA256SUMS.txt` file.
+- The hub's own releases (phase 5) must keep this: tag `build-<n>`; files `CreativeHub-setup.exe` (cargo-packager), `CreativeHub-portable.zip` (holds `creative-hub.exe`), `CreativeHub-linux-amd64.deb`, `CreativeHub-linux-x86_64.rpm` (package `creative-hub`, folder `/opt/creative-hub`, version `0.1.0.<n>`); built with `CREATIVE_HUB_BUILD=<n>`.
 
 ## Open issues
+- The hub's own update was played through on Linux with test `.deb` files and a stand-in for the password window; Windows is covered by tests with made-up systems only.
 - Phase 2 is tested with made-up systems only; the trial on real computers is open (see ROADMAP).
 - Timesaver, Knowlify and SysMon have no releases. Their facts are the usual pattern (Knowlify's come from its session; SysMon's repository is still empty). Check them against the first release, then set `verified: true`. Timesaver plans an Inno Setup installer, which needs its own `SetupKind`.
 - Between the last "is it closed?" check and the setup an app could still be started; the cargo-packager setups then close it.
@@ -29,8 +33,9 @@
 - Exception to "temporary files live in `%TEMP%`": checked files of a portable update are staged inside the install folder, because renaming works only on one drive.
 - CI: this repository uses SHA-256 commits; `actions/checkout@v5` needs `GIT_DEFAULT_HASH: sha256` for that.
 - Installs on Linux that no package manager lists are "Unmanaged": shown, never updated by the hub. On Windows a portable folder chosen by hand is updated only after the user agreed (`folder_agreed` in the settings).
-- The hourly check runs on egui's clock, so a minimized window may ask only when it is shown again.
+- The hourly check runs on egui's clock. Background answers are taken in by `App::logic`, which eframe also calls while the window is minimized (`App::ui` is not).
 - `build.txt` may start with a UTF-8 BOM (Notepad, PowerShell 5).
+- The hub's own update uses a copy of the hub as helper instead of Musiton's script: same checks, no quoting, a portable copy is exchanged all or none. The helper has another file name because the Windows setup ends every program called `creative-hub.exe`.
 
 ## History
 - 2026-12-23: phase 0 (workspace, CI, docs, agents).
@@ -38,3 +43,4 @@
 - 2026-12-23: CI repaired (it had never got past the checkout). Phase 2 built: install, update, start, "Locate…", cancel, settings.
 - 2026-12-23: Phase 3 built: "Update all" with waiting apps, cancel per app, a summary at the end.
 - 2026-12-23: Hourly check, question before updating a chosen folder, "Locate…" also for installed apps, package manager per app; the demo can no longer write into a real app's folder.
+- 2026-12-23: Phase 4 built: the hub updates itself.

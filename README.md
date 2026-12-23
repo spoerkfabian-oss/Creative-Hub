@@ -8,7 +8,9 @@ It shows one card per app with the installed build and the newest build on GitHu
 to start, install, update and open the app's folder. Each card says whether the app is up to
 date or an update is available. An app installed somewhere else is found with "Locate…";
 before the hub first replaces files in a Windows folder chosen that way, it asks. While the window
-is open, the hub looks for new builds every hour.
+is open, the hub looks for new builds every hour. The hub also updates itself: when a new
+version of it is out, "Update and restart" appears at the top (only in released builds; the first
+release comes with phase 5).
 
 Every download is checked against its SHA-256 before it is used, and an app that is running is
 never replaced. Timesaver, Knowlify and SysMon have no releases yet, so the hub does not install

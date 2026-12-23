@@ -43,6 +43,14 @@ pub fn blocking_setup<'p>(app: &AppInfo, processes: &'p [Process]) -> Option<&'p
         .find(|n| n.eq_ignore_ascii_case(name))
 }
 
+/// Whether a program of the name of `app` runs, in any folder.
+pub fn runs_anywhere(app: &AppInfo, processes: &[Process]) -> bool {
+    [Platform::Windows, Platform::Linux].iter().any(|platform| {
+        let name = program_name(app, *platform);
+        processes.iter().any(|p| p.name.eq_ignore_ascii_case(name))
+    })
+}
+
 /// The name of a running program that must be closed before the `app` installed in `dir` is
 /// replaced: its program, or a helper program out of the same folder.
 pub fn blocking<'p>(
@@ -127,6 +135,18 @@ mod tests {
         assert_eq!(blocking_setup(ungine, &list), Some("ungineeditor.exe"));
         let musiton = app(AppId::Musiton).unwrap();
         assert_eq!(blocking_setup(musiton, &list), None);
+    }
+
+    #[test]
+    fn a_running_hub_is_found_in_any_folder() {
+        let hub = &crate::catalog::HUB;
+        assert!(runs_anywhere(hub, &[process("Creative-Hub.exe", "")]));
+        assert!(runs_anywhere(hub, &[process("creative-hub", "/x/y")]));
+        let others = [
+            process("creative-hub-updater.exe", ""),
+            process("bash", "/creative-hub"),
+        ];
+        assert!(!runs_anywhere(hub, &others));
     }
 
     #[test]
