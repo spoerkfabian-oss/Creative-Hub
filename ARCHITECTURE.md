@@ -48,6 +48,6 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
    job can be cancelled until it installs; from then on the window cannot be closed.
 7. Portable copies: the new files are copied into `.creative-hub-update` inside the install
    folder, then exchanged by renaming. Replaced files are kept until the end; on an error, or at
-   the next start after a crash, they are put back. Files that are not in the archive stay.
+   the next check after a crash, they are put back and added files removed. Files that are not in the archive stay.
 8. Apps with `verified: false` are shown but never installed or updated.
 9. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs.

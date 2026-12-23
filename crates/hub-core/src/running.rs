@@ -27,6 +27,22 @@ fn comparable(path: &Path, platform: Platform) -> String {
     }
 }
 
+/// The file name of the program of `app`.
+fn program_name(app: &AppInfo, platform: Platform) -> &'static str {
+    app.program(platform).rsplit('/').next().unwrap_or_default()
+}
+
+/// The name of a running program that must be closed before a Windows setup of `app` runs. The
+/// setups end every program of the app's name without asking, whatever folder it is in, and
+/// they may replace a copy the hub does not know.
+pub fn blocking_setup<'p>(app: &AppInfo, processes: &'p [Process]) -> Option<&'p str> {
+    let name = program_name(app, Platform::Windows);
+    processes
+        .iter()
+        .map(|p| p.name.as_str())
+        .find(|n| n.eq_ignore_ascii_case(name))
+}
+
 /// The name of a running program that must be closed before the `app` installed in `dir` is
 /// replaced: its program, or a helper program out of the same folder.
 pub fn blocking<'p>(
@@ -46,7 +62,7 @@ pub fn blocking<'p>(
     if !folder.ends_with(separator) {
         folder.push(separator);
     }
-    let name = app.program(platform).rsplit('/').next().unwrap_or_default();
+    let name = program_name(app, platform);
     processes
         .iter()
         .find(|p| match &p.program {
@@ -99,6 +115,18 @@ mod tests {
         assert!(!check("x.exe", r"C:\Users\A\AppData\Local\Musiton2\x.exe"));
         assert!(!check("Musiton.exe", r"D:\Other\Musiton.exe"));
         assert!(!check("x.exe", ""));
+    }
+
+    #[test]
+    fn a_setup_is_blocked_by_the_apps_name_alone() {
+        let ungine = app(AppId::Ungine).unwrap();
+        let list = [process(
+            "ungineeditor.exe",
+            r"D:\Other\bin\UngineEditor.exe",
+        )];
+        assert_eq!(blocking_setup(ungine, &list), Some("ungineeditor.exe"));
+        let musiton = app(AppId::Musiton).unwrap();
+        assert_eq!(blocking_setup(musiton, &list), None);
     }
 
     #[test]

@@ -10,6 +10,17 @@ use std::path::{Path, PathBuf};
 /// The staging folder inside the install folder.
 const STAGE: &str = ".creative-hub-update";
 
+/// Why files were not replaced.
+#[derive(Debug, thiserror::Error)]
+pub enum SwapError {
+    /// Everything is as before.
+    #[error("the files could not be replaced, the old ones stay: {0}")]
+    Undone(io::Error),
+    /// Old and new files are mixed until [`recover`] succeeds.
+    #[error("the update was interrupted; press Refresh to restore the old version: {0}")]
+    Mixed(io::Error),
+}
+
 /// The files below `dir`, relative to it.
 fn files_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
@@ -37,25 +48,35 @@ fn make_parent(file: &Path) -> io::Result<()> {
 }
 
 /// Puts every file of `new` into `dir`, replacing files of the same name. Other files in
-/// `dir` stay. On an error everything is as before.
-pub fn replace_files(new: &Path, dir: &Path) -> io::Result<()> {
-    recover(dir)?;
-    let stage = dir.join(STAGE);
-    let result = exchange(new, dir, &stage);
-    if result.is_err() {
-        recover(dir)?;
-    }
-    result
+/// `dir` stay.
+pub fn replace_files(new: &Path, dir: &Path) -> Result<(), SwapError> {
+    recover(dir).map_err(SwapError::Mixed)?;
+    exchange(new, dir, &dir.join(STAGE)).map_err(|e| match recover(dir) {
+        Ok(()) => SwapError::Undone(e),
+        Err(e) => SwapError::Mixed(e),
+    })
 }
 
 /// The exchange of [`replace_files`]; an error leaves the work to [`recover`].
 fn exchange(new: &Path, dir: &Path, stage: &Path) -> io::Result<()> {
     let files = files_in(new)?;
-    let (staged, old) = (stage.join("new"), stage.join("old"));
+    let (staged, old, added) = (stage.join("new"), stage.join("old"), stage.join("added"));
     for file in &files {
         let to = staged.join(file);
         make_parent(&to)?;
         std::fs::copy(new.join(file), to)?;
+        match dir.join(file).symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {
+                return Err(io::Error::other(format!("{} is a folder", file.display())))
+            }
+            Ok(_) => {}
+            // An empty file of the same name marks what `recover` has to remove.
+            Err(_) => {
+                let mark = added.join(file);
+                make_parent(&mark)?;
+                std::fs::write(mark, b"")?;
+            }
+        }
     }
     std::fs::create_dir_all(&old)?;
     for file in &files {
@@ -81,8 +102,18 @@ pub fn recover(dir: &Path) -> io::Result<()> {
     if !stage.is_dir() {
         return Ok(());
     }
-    let old = stage.join("old");
+    let (old, added) = (stage.join("old"), stage.join("added"));
+    // Without `old` no file was moved yet, or all were.
     if old.is_dir() {
+        if added.is_dir() {
+            // Left behind, a new `build.txt` would make the old program look updated.
+            for file in files_in(&added)? {
+                let file = dir.join(file);
+                if file.symlink_metadata().is_ok() {
+                    std::fs::remove_file(file)?;
+                }
+            }
+        }
         for file in files_in(&old)? {
             std::fs::rename(old.join(&file), dir.join(&file))?;
         }
@@ -123,14 +154,18 @@ mod tests {
     fn a_failure_midway_puts_everything_back() {
         let tmp = tempfile::tempdir().unwrap();
         let (new, dir) = (tmp.path().join("new"), tmp.path().join("app"));
-        for name in ["a", "b", "c/x"] {
+        for name in ["a", "b", "build.txt", "c/x"] {
             put(new.join(name), "2");
         }
         put(dir.join("a"), "1");
         put(dir.join("b"), "1");
         // A file where the update needs a folder.
         put(dir.join("c"), "1");
-        assert!(replace_files(&new, &dir).is_err());
+        assert!(matches!(
+            replace_files(&new, &dir),
+            Err(SwapError::Undone(_))
+        ));
+        assert!(!dir.join("build.txt").exists());
         for name in ["a", "b", "c"] {
             assert_eq!(read(dir.join(name)), "1", "{name}");
         }
@@ -142,10 +177,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         put(dir.join("a"), "2");
+        put(dir.join("build.txt"), "2");
+        put(dir.join("mine"), "1");
         put(dir.join(STAGE).join("old/a"), "1");
+        put(dir.join(STAGE).join("added/build.txt"), "");
+        put(dir.join(STAGE).join("added/b"), "");
         put(dir.join(STAGE).join("new/b"), "2");
         recover(dir).unwrap();
         assert_eq!(read(dir.join("a")), "1");
+        assert_eq!(read(dir.join("mine")), "1");
+        assert!(!dir.join("build.txt").exists());
         assert!(!dir.join("b").exists());
         assert!(!dir.join(STAGE).exists());
     }
@@ -155,9 +196,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         put(dir.join("a"), "2");
+        put(dir.join("build.txt"), "2");
         put(dir.join(STAGE).join("done/a"), "1");
+        put(dir.join(STAGE).join("added/build.txt"), "");
         recover(dir).unwrap();
         assert_eq!(read(dir.join("a")), "2");
+        assert_eq!(read(dir.join("build.txt")), "2");
         assert!(!dir.join(STAGE).exists());
         recover(dir).unwrap();
     }

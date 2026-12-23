@@ -21,6 +21,8 @@
 - Facts of Ungine, Musiton, Ambiton and Soundify were read from their release workflows on 2026-12-23. Ungine's program is `bin/UngineEditor`, its setup needs the administrator; Soundify's `.deb` installs to `/usr/bin`.
 - Setups run without questions: cargo-packager with `/P`, Ungine with `/S` through PowerShell (administrator prompt). `/D=` names the present folder on updates.
 - No checksum (neither GitHub's digest nor a checksum list) = no installation.
+- The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install.
+- Linux `.tar.gz` files are not installed by the hub: they have no installer and no package manager to update or remove them. Use the `.deb` or `.rpm`.
 - Settings: `%APPDATA%\CreativeHub\settings.json`, `~/.config/creative-hub/settings.json`, format version 1. A damaged file is kept as `settings.bad`; a file of a newer version is never overwritten.
 - Exception to "temporary files live in `%TEMP%`": checked files of a portable update are staged inside the install folder, because renaming works only on one drive.
 - CI: this repository uses SHA-256 commits; `actions/checkout@v5` needs `GIT_DEFAULT_HASH: sha256` for that.

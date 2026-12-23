@@ -8,7 +8,7 @@ use hub_core::command::{linux_package, problem, setup, CommandLine};
 use hub_core::install::{Fingerprint, InstallKind, Installed, Record};
 use hub_core::package::{check_address, unpack, verify, PackageError};
 use hub_core::release::{expected_sha256, Asset, Release};
-use hub_core::running::{blocking, Process};
+use hub_core::running::{blocking, blocking_setup, Process};
 use hub_core::status::pick_asset;
 use hub_core::swap::replace_files;
 
@@ -142,15 +142,31 @@ fn check_closed(
     app: &AppInfo,
     installed: &Installed,
 ) -> Result<(), JobError> {
-    let Installed::Installed { dir, .. } = installed else {
-        return Ok(());
-    };
+    let platform = computer.env.platform;
     let processes = system.processes().map_err(|e| {
         JobError::Other(format!(
             "Nothing was changed: the running programs could not be listed: {e}"
         ))
     })?;
-    match blocking(app, computer.env.platform, dir, &processes) {
+    let mut found = None;
+    if let Installed::Installed { dir, .. } = installed {
+        found = blocking(app, platform, dir, &processes);
+        // The folder may be a link; running programs are listed by their real place.
+        if let (None, Ok(real)) = (found, dir.canonicalize()) {
+            found = blocking(app, platform, &real, &processes);
+        }
+    }
+    let portable = matches!(
+        installed,
+        Installed::Installed {
+            kind: InstallKind::Portable,
+            ..
+        }
+    );
+    if platform == Platform::Windows && !portable {
+        found = found.or_else(|| blocking_setup(app, &processes));
+    }
+    match found {
         Some(name) => Err(JobError::Running(name.to_owned())),
         None => Ok(()),
     }
@@ -242,11 +258,7 @@ fn install_in(
         // The download took a while: the user may have started the app meanwhile.
         check_closed(system, computer, app, before)?;
         progress.begin_install(false)?;
-        replace_files(&new, dir).map_err(|e| {
-            JobError::Other(format!(
-                "The files could not be replaced, the old ones stay: {e}"
-            ))
-        })?;
+        replace_files(&new, dir).map_err(|e| JobError::Other(format!("Update failed: {e}")))?;
     } else {
         let command = match computer.env.platform {
             Platform::Windows => Some(setup(app.setup_kind, &file, dir, &system_root())),
@@ -275,7 +287,8 @@ fn system_root() -> PathBuf {
 fn confirm(computer: &Computer, app: &AppInfo, release: &Release) -> Result<(), JobError> {
     let Installed::Installed { dir, build, .. } = computer.detect(app) else {
         return Err(JobError::Other(
-            "The installer finished, but the app was not found".to_owned(),
+            "The installer finished, but the app was not found: choose its folder with Locate…"
+                .to_owned(),
         ));
     };
     let Some(new) = release.version.build else {
@@ -505,6 +518,44 @@ mod tests {
             assert!(error.contains("close Musiton.exe"), "{error}");
             assert_eq!(bench.read("Musiton.exe"), "old");
         }
+    }
+
+    #[test]
+    fn a_setup_never_meets_a_running_copy_elsewhere() {
+        let bench = Bench::new();
+        let fake = || Fake {
+            file: b"setup".to_vec(),
+            running: Mutex::new(vec![running(PathBuf::from("D:/Other/Musiton.exe"))]),
+            ..Fake::default()
+        };
+        // Neither a fresh install nor the update of another copy.
+        for _ in 0..2 {
+            let fake = fake();
+            let error = bench.install(&fake, &release(b"setup")).unwrap_err();
+            assert!(error.contains("close Musiton.exe"), "{error}");
+            assert!(fake.commands.lock().unwrap().is_empty());
+            bench.put("Musiton.exe", "old");
+            bench.put("uninstall.exe", "");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_running_app_behind_a_link_is_found() {
+        let bench = Bench::new();
+        let real = bench.tmp.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("Musiton.exe"), "old").unwrap();
+        std::fs::create_dir_all(bench.tmp.path().join("local")).unwrap();
+        let link = bench.tmp.path().join("local").join("Musiton");
+        std::os::unix::fs::symlink(&real, link).unwrap();
+        let real = real.canonicalize().unwrap();
+        let fake = Fake {
+            running: Mutex::new(vec![running(real.join("Musiton.exe"))]),
+            ..Fake::default()
+        };
+        let error = bench.install(&fake, &release(b"zip")).unwrap_err();
+        assert!(error.contains("close Musiton.exe"), "{error}");
     }
 
     #[test]

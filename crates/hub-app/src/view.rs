@@ -167,6 +167,11 @@ fn card_ui(
             Some(job) if job.id == card.info.id => job_ui(ui, job, actions),
             _ => buttons_ui(ui, card, env, job.is_some(), actions),
         });
+        let installable =
+            card.installed == Some(Installed::NotInstalled) && card.fitting_asset(env).is_some();
+        if let (Some(hint), true) = (card.info.hint, installable || card.can_update(env)) {
+            ui.weak(hint);
+        }
         if let Some(message) = &card.message {
             ui.colored_label(ui.visuals().warn_fg_color, message);
         }
@@ -206,9 +211,6 @@ fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions:
     let mut install_button = |ui: &mut egui::Ui, text: &str, action: Action| {
         if ui.add_enabled(!busy, egui::Button::new(text)).clicked() {
             actions.push(action);
-        }
-        if let Some(hint) = card.info.hint {
-            ui.weak(hint);
         }
     };
     match &card.installed {

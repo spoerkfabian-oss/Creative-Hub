@@ -50,19 +50,22 @@ impl System for RealSystem {
         let mut system = sysinfo::System::new().map_err(std::io::Error::other)?;
         let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
         system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
-        let list: Vec<Process> = system
+        // The hub itself runs, so an empty list means that it could not be read.
+        if system.processes().is_empty() {
+            return Err(std::io::Error::other("the list is empty"));
+        }
+        let own = std::process::id();
+        Ok(system
             .processes()
             .values()
+            // The hub may lie in the same folder as an app; it does not block itself.
+            // Linux also lists the threads of every program.
+            .filter(|p| p.pid().as_u32() != own && p.thread_kind().is_none())
             .map(|p| Process {
                 name: p.name().to_string_lossy().into_owned(),
                 program: p.exe().map(PathBuf::from),
             })
-            .collect();
-        // The hub itself runs, so an empty list means that it could not be read.
-        if list.is_empty() {
-            return Err(std::io::Error::other("the list is empty"));
-        }
-        Ok(list)
+            .collect())
     }
 
     fn download(&self, url: &str, file: &Path, progress: &Progress) -> Result<(), JobError> {
@@ -154,15 +157,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn this_program_is_among_the_running_ones() {
+    fn the_hub_does_not_list_itself() {
         let own = std::env::current_exe().unwrap().canonicalize().unwrap();
-        let found = RealSystem::default()
-            .processes()
-            .unwrap()
-            .into_iter()
-            .filter_map(|p| p.program?.canonicalize().ok())
-            .any(|p| p == own);
-        assert!(found);
+        let list = RealSystem::default().processes().unwrap();
+        assert!(!list.iter().any(|p| p.program.as_ref() == Some(&own)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn running_programs_are_listed_with_their_file() {
+        let cat = Path::new("/bin/cat").canonicalize().unwrap();
+        // Waits for input until it is killed.
+        let mut child = Command::new(&cat).stdin(Stdio::piped()).spawn().unwrap();
+        let list = RealSystem::default().processes().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(list.iter().any(|p| p.program.as_ref() == Some(&cat)));
     }
 
     #[cfg(unix)]

@@ -105,12 +105,16 @@ fn install(dir: &Path, exe: &str) -> io::Result<()> {
 /// The demo's own folder: inside `%TEMP%` on Windows, `~/.cache` on Linux (never a shared
 /// `/tmp`).
 pub fn default_root() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("TEMP").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CACHE_HOME")
+    // An empty or relative folder would put the demo wherever the hub was started.
+    let dir = |var: &str| {
+        std::env::var_os(var)
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            .filter(|p| p.is_absolute())
+    };
+    let base = if cfg!(windows) {
+        dir("TEMP")
+    } else {
+        dir("XDG_CACHE_HOME").or_else(|| Some(dir("HOME")?.join(".cache")))
     }?;
     Some(base.join("creative-hub-demo"))
 }
