@@ -34,7 +34,8 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 1. The UI never changes state: `view::hub_ui` returns `Action`s; `HubApp::execute` is the only
    place that acts on them.
 2. Everything slow runs on worker threads (`worker.rs`) and answers with a `Msg` over one
-   channel, then asks egui to repaint. The UI drains the channel every frame. A check sends
+   channel, then asks egui to repaint. The window drains the channel every frame, in
+   `App::logic`: eframe calls that also while the window is minimized, but not `App::ui`. A check sends
    `Msg::Local` then `Msg::Latest` per app.
 3. Requests only on start, on "Refresh" (disabled while a check runs) and once an hour while the
    window is open (GitHub allows 60 per hour without login). The hourly check asks only for the

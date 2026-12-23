@@ -338,6 +338,13 @@ impl HubApp {
         })
     }
 
+    /// What has to go on even while the window is minimized: taking in results, which starts
+    /// the next waiting update, and guarding against closing.
+    fn step(&mut self, ctx: &egui::Context) {
+        self.drain();
+        self.guard_close(ctx);
+    }
+
     /// Keeps the window open while files are being replaced; a download just stops.
     fn guard_close(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| i.viewport().close_requested()) {
@@ -404,10 +411,13 @@ impl HubApp {
 }
 
 impl eframe::App for HubApp {
+    /// Called before every `ui`, and alone while the window is minimized.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.step(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.drain();
         let ctx = ui.ctx().clone();
-        self.guard_close(&ctx);
         let now = ctx.input(|i| i.time);
         self.check_hourly(now);
         ctx.request_repaint_after(Duration::from_secs_f64(self.next_check - now));
@@ -656,6 +666,52 @@ mod tests {
         app.rx = rx;
         tx.send(Msg::JobDone(id, result)).unwrap();
         app.drain();
+    }
+
+    /// One round of a minimized window; the commands it sends.
+    fn minimized_round(app: &mut HubApp, close: bool) -> Vec<egui::ViewportCommand> {
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.minimized = Some(true);
+        if close {
+            window.events.push(egui::ViewportEvent::Close);
+        }
+        let ctx = app.reply.ctx.clone();
+        let mut output = ctx.run_logic(&input, |ctx| app.step(ctx));
+        output
+            .viewport_commands
+            .remove(&egui::ViewportId::ROOT)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn update_all_goes_on_while_minimized() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_updates(&tmp);
+        app.execute(Action::UpdateAll);
+        let (tx, rx) = mpsc::channel();
+        app.rx = rx;
+        tx.send(Msg::JobDone(AppId::Ungine, Ok(()))).unwrap();
+        minimized_round(&mut app, false);
+        let next = (Some(AppId::Musiton), &[AppId::Ambiton][..]);
+        assert_eq!(order(&app), next);
+    }
+
+    #[test]
+    fn a_minimized_window_stays_open_while_installing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_updates(&tmp);
+        let progress = Arc::new(Progress::default());
+        app.job = Some((AppId::Musiton, progress.clone()));
+        progress.begin_install(false).unwrap();
+        let commands = minimized_round(&mut app, true);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        // A download just stops, and the window closes.
+        let progress = Arc::new(Progress::default());
+        app.job = Some((AppId::Musiton, progress.clone()));
+        let commands = minimized_round(&mut app, true);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(progress.check().is_err());
     }
 
     #[test]
