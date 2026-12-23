@@ -15,7 +15,7 @@
 
 ## Open issues
 - Phase 4 was built twice by mistake. Branch `claude/ecstatic-hawking-a92f71` keeps the other version (a helper program that installs after the hub has closed) as a reference; it is not to be merged.
-- The hub's own update is tested with made-up systems only; a real trial needs a second hub release.
+- The hub's own update was tried for real only with the `.deb`; Windows and Fedora are open.
 - If the power fails in the instant between moving the old hub away and putting the new one in place, no hub program is left. The old one is in `.creative-hub-update\old` in the hub's folder and can be moved back by hand; a new download works too.
 - A `build.txt` of something else beside a portable hub is taken for the hub's own: the hub then offers a wrong update or none.
 - After an own update Windows' list of installed programs still shows the version of the last setup.

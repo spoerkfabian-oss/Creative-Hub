@@ -6,7 +6,7 @@
 | 1 | Cards, local status, release query | done |
 | 2 | Start, install, update (one app) | built, trial on real computers open |
 | 3 | Update all | done |
-| 4 | Hub self-updater | built, trial with two releases open |
+| 4 | Hub self-updater | built, trial on Windows and Fedora open |
 | 5 | Installer workflows | done |
 
 A phase starts only when every box of the phase before it is ticked. (Phase 3 was started before
@@ -39,7 +39,8 @@ the trial of phase 2 on real computers, at the owner's request.)
 ## Phase 4 – Hub self-updater
 - [x] A line at the top offers a newer hub; one click updates it, closes the window and starts the new one
 - [x] A copy that is renamed, unpacked by hand or built by hand is never replaced
-- [ ] Tried with two published hub builds (needs phase 5): Windows setup and portable, one `.deb`, one `.rpm`
+- [x] Tried with two published hub builds: `.deb` (owner's laptop, build 2 to 3, 2026-12-23)
+- [ ] The same on Windows (setup and portable) and Fedora (`.rpm`)
 
 ## Phase 5 – Installer workflows
 - [x] `CreativeHub-setup.exe`, `CreativeHub-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; `build.txt` next to the program
