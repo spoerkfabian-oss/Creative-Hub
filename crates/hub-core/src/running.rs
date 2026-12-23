@@ -1,0 +1,131 @@
+//! Whether an app runs, judged from the list of running programs.
+
+use std::path::{Path, PathBuf};
+
+use crate::catalog::{AppInfo, Platform};
+
+/// A running program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Process {
+    /// Its name, e.g. `Musiton.exe`.
+    pub name: String,
+    /// Its program file (`None` if the system does not tell).
+    pub program: Option<PathBuf>,
+}
+
+/// A path as text that can be compared: on Windows upper and lower case and both kinds of
+/// slashes are the same.
+fn comparable(path: &Path, platform: Platform) -> String {
+    let text = path.to_string_lossy();
+    match platform {
+        Platform::Windows => {
+            let text = text.replace('/', "\\").to_lowercase();
+            text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+        }
+        // Linux marks a program whose file was replaced while it runs.
+        Platform::Linux => text.strip_suffix(" (deleted)").unwrap_or(&text).to_owned(),
+    }
+}
+
+/// The name of a running program that must be closed before the `app` installed in `dir` is
+/// replaced: its program, or a helper program out of the same folder.
+pub fn blocking<'p>(
+    app: &AppInfo,
+    platform: Platform,
+    dir: &Path,
+    processes: &'p [Process],
+) -> Option<&'p str> {
+    let program = comparable(&dir.join(app.program(platform)), platform);
+    // In a folder shared by all programs only the app's own program counts.
+    let shared = platform == Platform::Linux && dir == Path::new("/usr/bin");
+    let separator = match platform {
+        Platform::Windows => '\\',
+        Platform::Linux => '/',
+    };
+    let mut folder = comparable(dir, platform);
+    if !folder.ends_with(separator) {
+        folder.push(separator);
+    }
+    let name = app.program(platform).rsplit('/').next().unwrap_or_default();
+    processes
+        .iter()
+        .find(|p| match &p.program {
+            Some(path) => {
+                let path = comparable(path, platform);
+                path == program || (!shared && path.starts_with(&folder))
+            }
+            None => match platform {
+                Platform::Windows => p.name.eq_ignore_ascii_case(name),
+                Platform::Linux => p.name == name,
+            },
+        })
+        .map(|p| p.name.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{app, AppId};
+
+    fn process(name: &str, program: &str) -> Process {
+        Process {
+            name: name.to_owned(),
+            program: (!program.is_empty()).then(|| PathBuf::from(program)),
+        }
+    }
+
+    fn blocks(id: AppId, platform: Platform, dir: &str, p: Process) -> bool {
+        blocking(app(id).unwrap(), platform, Path::new(dir), &[p]).is_some()
+    }
+
+    #[test]
+    fn windows_programs() {
+        let dir = r"C:\Users\A\AppData\Local\Musiton";
+        let check =
+            |name, path| blocks(AppId::Musiton, Platform::Windows, dir, process(name, path));
+        assert!(check(
+            "musiton.exe",
+            r"c:\users\a\appdata\local\musiton\musiton.exe"
+        ));
+        assert!(check(
+            "m",
+            r"\\?\C:\Users\A\AppData\Local\Musiton\Musiton.exe"
+        ));
+        assert!(check(
+            "musiraw.exe",
+            r"C:\Users\A\AppData\Local\Musiton\musiraw.exe"
+        ));
+        assert!(check("MUSITON.EXE", ""));
+        assert!(!check("x.exe", r"C:\Users\A\AppData\Local\Musiton2\x.exe"));
+        assert!(!check("Musiton.exe", r"D:\Other\Musiton.exe"));
+        assert!(!check("x.exe", ""));
+    }
+
+    #[test]
+    fn linux_programs() {
+        let linux = Platform::Linux;
+        let ungine = |path| blocks(AppId::Ungine, linux, "/opt/ungine", process("x", path));
+        assert!(ungine("/opt/ungine/bin/UngineEditor"));
+        assert!(ungine("/opt/ungine/bin/UngineEditor (deleted)"));
+        assert!(ungine("/opt/ungine/bin/UnginePlayer"));
+        assert!(!ungine("/opt/ungine2/x"));
+        // Soundify's package shares its folder with the whole system.
+        let soundify = |path| blocks(AppId::Soundify, linux, "/usr/bin", process("x", path));
+        assert!(soundify("/usr/bin/soundify"));
+        assert!(!soundify("/usr/bin/bash"));
+    }
+
+    #[test]
+    fn the_blocking_program_is_named() {
+        let list = [
+            process("bash", "/usr/bin/bash"),
+            process("musiraw", "/opt/musiton/musiraw"),
+        ];
+        let musiton = app(AppId::Musiton).unwrap();
+        let dir = Path::new("/opt/musiton");
+        assert_eq!(
+            blocking(musiton, Platform::Linux, dir, &list),
+            Some("musiraw")
+        );
+    }
+}

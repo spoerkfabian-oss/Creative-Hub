@@ -51,9 +51,9 @@ impl MockSource {
         self
     }
 
-    /// Stored answers for all five apps (from `tests/fixtures/`): Musiton `build-42`, Ungine
-    /// `v1.2.0` (no build number), Ambiton `build-12`, Soundify `build-7`; Timesaver answers
-    /// "no release yet".
+    /// Stored answers for all apps (from `tests/fixtures/`): Musiton `build-42`, Ungine
+    /// `v1.2.0` (no build number), Ambiton `build-12`, Soundify `build-7`; Timesaver,
+    /// Knowlify and SysMon answer "no release yet".
     pub fn demo() -> Self {
         Self::new()
             .with_json(
@@ -73,6 +73,8 @@ impl MockSource {
                 include_str!("../tests/fixtures/soundify-build.json"),
             )
             .with_error("spoerkfabian-oss/Timesaver", FetchError::NoRelease)
+            .with_error("spoerkfabian-oss/Knowlify", FetchError::NoRelease)
+            .with_error("spoerkfabian-oss/SysMon", FetchError::NoRelease)
     }
 }
 
