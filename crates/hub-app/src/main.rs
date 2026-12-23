@@ -1,5 +1,111 @@
 //! Creative Hub: starts the window.
+//!
+//! `--demo` shows stored release answers and made-up installs (no network);
+//! `--screenshot <file.png>` saves the first complete frame and quits.
+
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc};
+
+use anyhow::{bail, Context as _};
+use hub_app::app::HubApp;
+use hub_app::github::GithubSource;
+use hub_core::install::Env;
+use hub_core::source::{MockSource, ReleaseSource};
+
+/// The command line.
+#[derive(Debug, Default)]
+struct Args {
+    demo: bool,
+    screenshot: Option<PathBuf>,
+}
+
+/// Reads the command line.
+fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
+    let mut parsed = Args::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--demo" => parsed.demo = true,
+            "--screenshot" => {
+                let path = args.next().context("--screenshot needs a .png file")?;
+                parsed.screenshot = Some(PathBuf::from(path));
+            }
+            other => bail!("unknown argument {other:?} (known: --demo, --screenshot <file.png>)"),
+        }
+    }
+    Ok(parsed)
+}
+
+/// Writes `image` as a PNG file.
+fn save_png(image: &egui::ColorImage, path: &Path) -> anyhow::Result<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let [w, h] = image.size;
+    let mut encoder = png::Encoder::new(file, u32::try_from(w)?, u32::try_from(h)?);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+    writer.write_image_data(&bytes)?;
+    Ok(())
+}
 
 fn main() -> anyhow::Result<()> {
+    let args = parse_args(std::env::args().skip(1))?;
+    let (source, env): (Arc<dyn ReleaseSource>, Env) = if args.demo {
+        let root = hub_app::demo::default_root().context("no folder for the demo")?;
+        let env = hub_app::demo::prepare(&root)
+            .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
+        (Arc::new(MockSource::demo()), env)
+    } else {
+        (Arc::new(GithubSource::default()), Env::detect())
+    };
+    let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
+    let screenshot = args.screenshot.clone();
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Creative Hub")
+            .with_inner_size([720.0, 640.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Creative Hub",
+        options,
+        Box::new(move |cc| {
+            let mut app = HubApp::new(source, env, cc.egui_ctx.clone());
+            if let Some(path) = screenshot {
+                let ctx = cc.egui_ctx.clone();
+                app = app.with_screenshot(Box::new(move |image| {
+                    let _ = shot_tx.send(save_png(&image, &path));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }));
+            }
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("the window could not be opened: {e}"))?;
+    if let Some(path) = args.screenshot {
+        shot_rx
+            .try_recv()
+            .context("the window closed before the screenshot was taken")?
+            .with_context(|| format!("could not save {}", path.display()))?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> anyhow::Result<Args> {
+        parse_args(list.iter().map(|s| (*s).to_owned()))
+    }
+
+    #[test]
+    fn the_command_line_is_read() {
+        let parsed = args(&["--demo", "--screenshot", "shot.png"]).unwrap();
+        assert!(parsed.demo);
+        assert_eq!(parsed.screenshot, Some(PathBuf::from("shot.png")));
+        assert!(args(&["--screenshot"]).is_err());
+        assert!(args(&["--what"]).is_err());
+    }
 }

@@ -17,6 +17,11 @@ anyhow.workspace = true
 egui.workspace = true
 eframe.workspace = true
 ureq.workspace = true
+png = "0.18"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", default-features = false }
+tempfile = "3"
