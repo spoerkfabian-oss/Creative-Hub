@@ -4,6 +4,7 @@
 - 2026-12-23: Creative Hub is written in Rust, Windows first, Linux too. Built with the agents (planner, coder-a + coder-b, code-reviewer).
 - 2026-12-23: Licence MIT OR Apache-2.0 (like Musiton).
 - 2026-12-23: Knowlify and SysMon join as sixth and seventh app.
+- 2026-12-24: Vaultiton (archive for presets and assets) joins as eighth app. Its facts come from its own release workflow and first release.
 - 2026-12-23: Phase 3 starts before the trial of phase 2 on real computers.
 - 2026-12-23: The hub asks before it first updates a Windows folder chosen by hand; it looks for new builds by itself; "Update all" leaves out unknown builds.
 

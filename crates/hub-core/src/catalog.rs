@@ -17,6 +17,8 @@ pub enum AppId {
     Knowlify,
     /// System monitor.
     SysMon,
+    /// Archive for presets and assets.
+    Vaultiton,
     /// Creative Hub itself; not in [`catalog`].
     Hub,
 }
@@ -32,6 +34,7 @@ impl AppId {
             AppId::Timesaver => "timesaver",
             AppId::Knowlify => "knowlify",
             AppId::SysMon => "sysmon",
+            AppId::Vaultiton => "vaultiton",
             AppId::Hub => "hub",
         }
     }
@@ -202,7 +205,7 @@ const fn between(prefix: &'static str, suffix: &'static str) -> Option<AssetPatt
 }
 
 /// The table behind [`catalog`].
-static CATALOG: [AppInfo; 7] = [
+static CATALOG: [AppInfo; 8] = [
     AppInfo {
         id: AppId::Ungine,
         name: "Ungine",
@@ -371,6 +374,30 @@ static CATALOG: [AppInfo; 7] = [
         hint: None,
         verified: true,
     },
+    AppInfo {
+        id: AppId::Vaultiton,
+        name: "Vaultiton",
+        repo: "spoerkfabian-oss/Vaultiton",
+        description: "Archive for presets and assets",
+        exe_windows: "Vaultiton.exe",
+        exe_linux: "vaultiton",
+        helpers_windows: &[],
+        dirs_windows: &[DirTemplate::LocalAppData("Vaultiton")],
+        dirs_linux: &[DirTemplate::Absolute("/opt/vaultiton")],
+        linux_package_dir: "/opt/vaultiton",
+        linux_package: "vaultiton",
+        version_rule: VersionRule::Part(3),
+        setup_kind: SetupKind::PerUser,
+        assets: AssetPatterns {
+            setup: exact("Vaultiton-setup.exe"),
+            portable: exact("Vaultiton-portable.zip"),
+            deb: exact("Vaultiton-linux-amd64.deb"),
+            rpm: exact("Vaultiton-linux-x86_64.rpm"),
+            tar_gz: exact("Vaultiton-linux-x86_64.tar.gz"),
+        },
+        hint: None,
+        verified: true,
+    },
 ];
 
 /// Creative Hub itself, as its updater sees it. It has no install folders: only the running copy
@@ -417,7 +444,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seven_apps_in_display_order() {
+    fn eight_apps_in_display_order() {
         let ids: Vec<AppId> = catalog().iter().map(|a| a.id).collect();
         assert_eq!(
             ids,
@@ -428,7 +455,8 @@ mod tests {
                 AppId::Soundify,
                 AppId::Timesaver,
                 AppId::Knowlify,
-                AppId::SysMon
+                AppId::SysMon,
+                AppId::Vaultiton
             ]
         );
     }

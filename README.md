@@ -2,7 +2,8 @@
 
 A tiny, fast launcher for the Creative suite: **Ungine** (game engine), **Musiton** (DAW),
 **Ambiton** (foley and sound-effect synth), **Soundify** (wavetable synth), **Timesaver**
-(profiler), **Knowlify** (notes and canvas) and **SysMon** (system monitor). For Windows 10/11 and Linux.
+(profiler), **Knowlify** (notes and canvas), **SysMon** (system monitor) and **Vaultiton**
+(archive for presets and assets). For Windows 10/11 and Linux.
 
 It shows one card per app with the installed build and the newest build on GitHub, and buttons
 to download and install, start, update and open the app's folder. Each card says whether the app is up to
