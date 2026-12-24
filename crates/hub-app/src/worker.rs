@@ -125,11 +125,14 @@ pub fn update_hub(
     });
 }
 
-/// Remembers whether the user wants the light look.
-pub fn save_look(computer: Arc<Computer>, light: bool) {
+/// Remembers whether the window of `ctx` has the light look.
+pub fn save_look(computer: Arc<Computer>, ctx: egui::Context) {
     std::thread::spawn(move || {
         // Not saved means only that the hub starts with the former look.
-        let _ = computer.store().change(|s| s.set_light(light));
+        // The look is read once the settings are ours, so the last of quick clicks counts.
+        let _ = computer
+            .store()
+            .change(|s| s.set_light(ctx.theme() == egui::Theme::Light));
     });
 }
 

@@ -287,7 +287,7 @@ impl HubApp {
             Action::ChangeLook => {
                 let light = self.reply.ctx.theme() == egui::Theme::Dark;
                 look::set_light(&self.reply.ctx, light);
-                save_look(self.services.computer.clone(), light);
+                save_look(self.services.computer.clone(), self.reply.ctx.clone());
             }
         }
     }
@@ -650,6 +650,21 @@ mod tests {
             take_next(&mut app);
         }
         assert!(computer.store().settings().folder_agreed(id));
+    }
+
+    #[test]
+    fn the_chosen_look_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        assert_eq!(app.reply.ctx.theme(), egui::Theme::Dark);
+        app.execute(Action::ChangeLook);
+        assert_eq!(app.reply.ctx.theme(), egui::Theme::Light);
+        while !app.services.computer.store().settings().light() {
+            std::thread::yield_now();
+        }
+
+        let again = HubApp::new(app.services, egui::Context::default());
+        assert_eq!(again.reply.ctx.theme(), egui::Theme::Light);
     }
 
     #[test]
