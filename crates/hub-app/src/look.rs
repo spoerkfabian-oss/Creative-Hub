@@ -123,7 +123,7 @@ pub fn title(text: &str) -> RichText {
 }
 
 /// Shows the button for what the user most likely wants: in the colour of selected things.
-/// Like other buttons it turns brighter under the mouse and with the Tab key.
+/// Like other buttons it stands out more under the mouse and with the Tab key.
 pub fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     ui.scope(|ui| {
         let v = ui.visuals_mut();

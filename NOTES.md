@@ -20,7 +20,7 @@
 - A `build.txt` of something else beside a portable hub is taken for the hub's own: the hub then offers a wrong update or none.
 - After an own update Windows' list of installed programs still shows the version of the last setup.
 - Installing, updating and starting was tried on a real computer only with a `.deb`; Windows and Fedora are open (see ROADMAP).
-- Knowlify's facts were checked against the files of its first release (`build-1`) and its release workflow on 2026-12-24. Claude Code can keep `knowlify-cli` running from the install folder; the hub then asks to close it, although Knowlify's own setup would end it.
+- Knowlify's facts were checked against the files of its first release (`build-1`) and its release workflow on 2026-12-24. Claude Code can keep `knowlify-cli` running from the install folder; the hub then asks to close it, although Knowlify's own setup would end it. A `knowlify-cli` that runs from elsewhere (a portable copy) does not stop an installation, and the setup ends it unasked.
 - Between the last "is it closed?" check and the setup an app could still be started; the cargo-packager setups then close it.
 
 ## Technical decisions
