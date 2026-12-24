@@ -125,6 +125,14 @@ pub fn update_hub(
     });
 }
 
+/// Remembers whether the user wants the light look.
+pub fn save_look(computer: Arc<Computer>, light: bool) {
+    std::thread::spawn(move || {
+        // Not saved means only that the hub starts with the former look.
+        let _ = computer.store().change(|s| s.set_light(light));
+    });
+}
+
 /// Starts the program file `program` of the app `id`.
 pub fn start(installer: Arc<dyn Installer>, id: AppId, program: PathBuf, reply: Reply) {
     std::thread::spawn(move || {

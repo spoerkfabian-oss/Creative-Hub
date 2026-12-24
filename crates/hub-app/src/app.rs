@@ -10,9 +10,11 @@ use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, Progress, Stage};
+use crate::look;
 use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs};
 use crate::worker::{
-    check_releases, install, locate, refresh, start, update_hub, FolderPicker, Msg, Reply,
+    check_releases, install, locate, refresh, save_look, start, update_hub, FolderPicker, Msg,
+    Reply,
 };
 
 /// Shown when the window is closed while files are being replaced.
@@ -97,6 +99,7 @@ struct Screenshot {
 impl HubApp {
     /// A window that starts checking every catalog app.
     pub fn new(services: Services, ctx: egui::Context) -> Self {
+        look::apply(&ctx, services.computer.store().settings().light());
         let (tx, rx) = mpsc::channel();
         let reply = Reply { tx, ctx };
         refresh(
@@ -281,6 +284,11 @@ impl HubApp {
             }
             Action::OpenFolder(id) => self.open_folder(id),
             Action::UpdateAll => self.update_all(),
+            Action::ChangeLook => {
+                let light = self.reply.ctx.theme() == egui::Theme::Dark;
+                look::set_light(&self.reply.ctx, light);
+                save_look(self.services.computer.clone(), light);
+            }
         }
     }
 
@@ -478,7 +486,8 @@ impl eframe::App for HubApp {
                     .inner;
             }
         }
-        let more = egui::CentralPanel::default_margins()
+        let more = egui::CentralPanel::default()
+            .frame(look::background(ui.style()))
             .show(ui, |ui| {
                 let jobs = Jobs {
                     running: self.job_view(),

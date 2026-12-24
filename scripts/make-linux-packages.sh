@@ -32,7 +32,8 @@ stage() {
         "$dest/usr/share/metainfo/io.github.spoerkfabian_oss.CreativeHub.metainfo.xml"
     install -Dm644 crates/hub-app/assets/icon-256.png \
         "$dest/usr/share/icons/hicolor/256x256/apps/creative-hub.png"
-    install -Dm644 -t "$dest/usr/share/doc/creative-hub" LICENSE-MIT LICENSE-APACHE
+    install -Dm644 -t "$dest/usr/share/doc/creative-hub" LICENSE-MIT LICENSE-APACHE \
+        crates/hub-app/assets/fonts/OFL.txt
 }
 
 # Refreshes the menu and icon caches after installing and removing.

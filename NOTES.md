@@ -24,6 +24,7 @@
 - Between the last "is it closed?" check and the setup an app could still be started; the cargo-packager setups then close it.
 
 ## Technical decisions
+- The look (colours, shapes, the font Inter) is taken over from Musiton (`crates/musiton-ui/src/look.rs`) and kept in `look.rs`; dark is the default, the choice is saved as `light` in the settings. The setup and the Linux packages carry the font's licence as a file; the portable zip does not (only two files, see above), there it is in the font's own data fields.
 - Release files are matched by prefix + suffix; an empty suffix means the exact name (so `Musiton-setup.exe` does not match `Musiton-setup.exe.sig`).
 - Tags: `build-<n>`, `v<major>.<minor>[.<patch>][-<prerelease>]`, optionally ending `-build.<n>`. Only a build number is compared; a semver-only release shows its version but offers no update.
 - A fresh Windows install takes the setup file only.
@@ -57,3 +58,4 @@
 - 2026-12-23: Phase 5 built (owner decision, with the trials of phases 2 and 4 still open): app icon, setup, portable copy, Linux packages, release workflow.
 - 2026-12-23: Timesaver can be installed and updated.
 - 2026-12-24: SysMon can be installed and updated (`.deb`).
+- 2026-12-24: new look like Musiton's, dark and light; the button of a missing app is now called "Download & install".

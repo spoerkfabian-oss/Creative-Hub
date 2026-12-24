@@ -5,10 +5,10 @@ A tiny, fast launcher for the Creative suite: **Ungine** (game engine), **Musito
 (profiler), **Knowlify** (notes and canvas) and **SysMon** (system monitor). For Windows 10/11 and Linux.
 
 It shows one card per app with the installed build and the newest build on GitHub, and buttons
-to start, install, update and open the app's folder. Each card says whether the app is up to
+to download and install, start, update and open the app's folder. Each card says whether the app is up to
 date or an update is available. An app installed somewhere else is found with "Locate…";
 before the hub first replaces files in a Windows folder chosen that way, it asks. While the window
-is open, the hub looks for new builds every hour.
+is open, the hub looks for new builds every hour. "Light look" changes between dark and light.
 
 Every download is checked against its SHA-256 before it is used, and an app that is running is
 never replaced. Knowlify has no release yet, so the hub does not install it yet. SysMon

@@ -9,6 +9,7 @@ use hub_core::source::FetchError;
 use hub_core::status::{compare, pick_asset, Status};
 
 use crate::job::Stage;
+use crate::look;
 
 /// What the user asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,8 @@ pub enum Action {
     OpenFolder(AppId),
     /// Update every app that has an update.
     UpdateAll,
+    /// Change between the light and the dark look.
+    ChangeLook,
 }
 
 /// One card's data.
@@ -151,7 +154,10 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if cards.iter().any(|c| c.in_update_all(env))
                 && ui
-                    .add_enabled(jobs.running.is_none(), egui::Button::new("Update all"))
+                    .add_enabled(
+                        jobs.running.is_none(),
+                        look::main_button("Update all", ui.visuals()),
+                    )
                     .clicked()
             {
                 actions.push(Action::UpdateAll);
@@ -164,13 +170,21 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
             {
                 actions.push(Action::Refresh);
             }
+            let other = if ui.visuals().dark_mode {
+                "Light look"
+            } else {
+                "Dark look"
+            };
+            if ui.button(other).clicked() {
+                actions.push(Action::ChangeLook);
+            }
         });
     });
     ui.add_space(6.0);
     egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
         for card in cards {
             card_ui(ui, card, env, jobs, &mut actions);
-            ui.add_space(4.0);
         }
     });
     actions
@@ -222,7 +236,10 @@ pub fn hub_update_ui(
                 if !own.can_update(env) {
                     ui.weak("Installed by hand – update it yourself");
                 } else if ui
-                    .add_enabled(running.is_none(), egui::Button::new("Update the hub"))
+                    .add_enabled(
+                        running.is_none(),
+                        look::main_button("Update the hub", ui.visuals()),
+                    )
                     .on_hover_text("Creative Hub closes and starts again")
                     .clicked()
                 {
@@ -247,10 +264,12 @@ fn card_ui(
     actions: &mut Vec<Action>,
 ) {
     let id = card.info.id;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    let spacing = ui.global_style().spacing.item_spacing;
+    look::area(ui.style()).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = spacing;
         ui.set_width(ui.available_width());
-        ui.label(egui::RichText::new(card.info.name).strong().size(16.0));
-        ui.label(card.info.description);
+        ui.label(look::title(card.info.name));
+        ui.weak(card.info.description);
         ui.horizontal(|ui| {
             ui.label(installed_text(card.installed.as_ref()));
             ui.separator();
@@ -317,7 +336,13 @@ fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
                 done as f32 / total as f32
             };
             let text = format!("Downloading… {} MB", done / 1_000_000);
-            ui.add(egui::ProgressBar::new(part).text(text).desired_width(300.0));
+            ui.add(
+                egui::ProgressBar::new(part)
+                    .text(text)
+                    .desired_width(300.0)
+                    .corner_radius(0)
+                    .fill(look::ACCENT),
+            );
             if ui.button("Cancel").clicked() {
                 actions.push(Action::Cancel(job.id));
             }
@@ -337,7 +362,10 @@ fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
 fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &mut Vec<Action>) {
     let id = card.info.id;
     let mut install_button = |ui: &mut egui::Ui, text: &str, action: Action| {
-        if ui.add_enabled(!busy, egui::Button::new(text)).clicked() {
+        if ui
+            .add_enabled(!busy, look::main_button(text, ui.visuals()))
+            .clicked()
+        {
             actions.push(action);
         }
     };
@@ -362,7 +390,7 @@ fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions:
         }
         Some(Installed::NotInstalled) => {
             if card.fitting_asset(env).is_some() {
-                install_button(ui, "Install", Action::Install(id));
+                install_button(ui, "Download & install", Action::Install(id));
             } else if card.release().is_some() {
                 ui.weak("No download for this system");
             }
@@ -550,11 +578,17 @@ pub(crate) mod tests {
             Some(Installed::NotInstalled),
             Some(Ok(release(Some(42), None))),
         )];
-        let harness = run(cards, Some("Install"));
+        let harness = run(cards, Some("Download & install"));
         assert_eq!(harness.state(), &vec![Action::Install(AppId::Musiton)]);
         harness.get_by_label("Not installed");
         assert!(harness.query_by_label("Start").is_none());
         assert!(harness.query_by_label("Update all").is_none());
+    }
+
+    #[test]
+    fn the_look_can_be_changed() {
+        let harness = run(vec![], Some("Light look"));
+        assert_eq!(harness.state(), &vec![Action::ChangeLook]);
     }
 
     #[test]
@@ -642,7 +676,7 @@ pub(crate) mod tests {
 
         let harness = run(vec![card(None, None)], None);
         harness.get_by_label("Looking…");
-        assert!(harness.query_by_label("Install").is_none());
+        assert!(harness.query_by_label("Download & install").is_none());
     }
 
     #[test]
@@ -671,7 +705,7 @@ pub(crate) mod tests {
             let cards = vec![card(Some(Installed::NotInstalled), Some(Err(error)))];
             let harness = run(cards, None);
             harness.get_by_label(text);
-            assert!(harness.query_by_label("Install").is_none());
+            assert!(harness.query_by_label("Download & install").is_none());
         }
     }
 
@@ -801,7 +835,7 @@ pub(crate) mod tests {
             let mut card = card(Some(installed), Some(Ok(release(Some(42), None))));
             card.info = &PLANNED;
             let harness = run(vec![card], None);
-            for hidden in ["Install", "Update", "Update all"] {
+            for hidden in ["Download & install", "Update", "Update all"] {
                 assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
             }
         }
