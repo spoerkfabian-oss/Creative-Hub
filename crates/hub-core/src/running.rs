@@ -77,10 +77,9 @@ pub fn blocking<'p>(
                 let path = comparable(path, platform);
                 path == program || (!shared && path.starts_with(&folder))
             }
-            None => match platform {
-                Platform::Windows => p.name.eq_ignore_ascii_case(name),
-                Platform::Linux => p.name == name,
-            },
+            // On Linux only programs of other users hide their path, such as a system service
+            // that happens to have the same name. The user could not close those.
+            None => platform == Platform::Windows && p.name.eq_ignore_ascii_case(name),
         })
         .map(|p| p.name.as_str())
 }
@@ -158,6 +157,13 @@ mod tests {
         assert!(ungine("/opt/ungine/bin/UngineEditor (deleted)"));
         assert!(ungine("/opt/ungine/bin/UnginePlayer"));
         assert!(!ungine("/opt/ungine2/x"));
+        // Microsoft's `sysmon` runs as a service of the system.
+        let sysmon = |path| {
+            let dir = "/opt/sysmon-desktop";
+            blocks(AppId::SysMon, linux, dir, process("sysmon", path))
+        };
+        assert!(sysmon("/opt/sysmon-desktop/sysmon"));
+        assert!(!sysmon(""));
         // Soundify's package shares its folder with the whole system.
         let soundify = |path| blocks(AppId::Soundify, linux, "/usr/bin", process("x", path));
         // Joined as `blocking` does it: on Windows, where this test runs too, with a `\`.
