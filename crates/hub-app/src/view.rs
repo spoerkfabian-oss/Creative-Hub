@@ -153,12 +153,7 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
         ui.heading("Creative Hub");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if cards.iter().any(|c| c.in_update_all(env))
-                && ui
-                    .add_enabled(
-                        jobs.running.is_none(),
-                        look::main_button("Update all", ui.visuals()),
-                    )
-                    .clicked()
+                && look::main_button(ui, jobs.running.is_none(), "Update all").clicked()
             {
                 actions.push(Action::UpdateAll);
             }
@@ -235,11 +230,7 @@ pub fn hub_update_ui(
             running if outdated => {
                 if !own.can_update(env) {
                     ui.weak("Installed by hand – update it yourself");
-                } else if ui
-                    .add_enabled(
-                        running.is_none(),
-                        look::main_button("Update the hub", ui.visuals()),
-                    )
+                } else if look::main_button(ui, running.is_none(), "Update the hub")
                     .on_hover_text("Creative Hub closes and starts again")
                     .clicked()
                 {
@@ -362,10 +353,7 @@ fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
 fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &mut Vec<Action>) {
     let id = card.info.id;
     let mut install_button = |ui: &mut egui::Ui, text: &str, action: Action| {
-        if ui
-            .add_enabled(!busy, look::main_button(text, ui.visuals()))
-            .clicked()
-        {
+        if look::main_button(ui, !busy, text).clicked() {
             actions.push(action);
         }
     };

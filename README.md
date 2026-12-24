@@ -12,8 +12,7 @@ before the hub first replaces files in a Windows folder chosen that way, it asks
 is open, the hub looks for new builds every hour. "Light look" changes between dark and light.
 
 Every download is checked against its SHA-256 before it is used, and an app that is running is
-never replaced. Knowlify has no release yet, so the hub does not install it yet. SysMon
-is for Linux only (`.deb`). When a newer hub is out, a line at the top offers "Update the hub". "Update all" updates one app after the other; if one fails, the others go on. It leaves out
+never replaced. SysMon is for Linux only (`.deb`). When a newer hub is out, a line at the top offers "Update the hub". "Update all" updates one app after the other; if one fails, the others go on. It leaves out
 apps whose installed build is unknown and folders the hub has to ask about first. What is
 planned: [ROADMAP.md](ROADMAP.md).
 
