@@ -1,4 +1,4 @@
-//! What the hub remembers: folders the user chose and builds the hub installed.
+//! What the hub remembers: folders the user chose, builds the hub installed and its look.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -19,6 +19,7 @@ pub struct Settings {
     /// Apps whose chosen folder the hub may update.
     agreed: BTreeSet<&'static str>,
     records: BTreeMap<&'static str, Record>,
+    light: bool,
 }
 
 impl Settings {
@@ -62,6 +63,16 @@ impl Settings {
         };
     }
 
+    /// Whether the user chose the light look instead of the dark one.
+    pub fn light(&self) -> bool {
+        self.light
+    }
+
+    /// Remembers whether the user wants the light look.
+    pub fn set_light(&mut self, light: bool) {
+        self.light = light;
+    }
+
     /// Reads the file's text; entries that make no sense are left out.
     fn parse(text: &str) -> Result<Self, Unreadable> {
         let value: Value = serde_json::from_str(text).map_err(|_| Unreadable::Damaged)?;
@@ -70,7 +81,10 @@ impl Settings {
             Some(v) if v > VERSION => return Err(Unreadable::Newer),
             _ => return Err(Unreadable::Damaged),
         }
-        let mut settings = Settings::default();
+        let mut settings = Settings {
+            light: value["light"] == true,
+            ..Settings::default()
+        };
         for id in catalog().iter().map(|a| a.id) {
             let app = &value["apps"][id.key()];
             if let Some(folder) = app["folder"].as_str() {
@@ -115,7 +129,7 @@ impl Settings {
         }
         Some(format!(
             "{:#}\n",
-            json!({ "version": VERSION, "apps": apps })
+            json!({ "version": VERSION, "apps": apps, "light": self.light })
         ))
     }
 }
@@ -225,11 +239,13 @@ mod tests {
             .change(|s| {
                 s.set_folder(AppId::Ungine, PathBuf::from("/spiele/Übung"));
                 s.set_record(AppId::Musiton, Some(record(42)));
+                s.set_light(true);
             })
             .unwrap();
         let again = Store::load(file.clone());
         assert_eq!(again.settings(), store.settings());
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
+        assert!(again.settings().light());
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();

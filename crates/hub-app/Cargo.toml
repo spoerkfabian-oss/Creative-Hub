@@ -47,7 +47,10 @@ formats = ["nsis"]
 binaries-dir = "../../target/release"
 out-dir = "../../target/packages"
 binaries = [{ path = "creative-hub", main = true }]
-resources = [{ src = "../../target/release/build.txt", target = "build.txt" }]
+resources = [
+    { src = "../../target/release/build.txt", target = "build.txt" },
+    { src = "assets/fonts/OFL.txt", target = "OFL.txt" },
+]
 
 [package.metadata.packager.nsis]
 installer-icon = "assets/icon.ico"

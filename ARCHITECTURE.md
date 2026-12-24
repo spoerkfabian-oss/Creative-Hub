@@ -20,6 +20,7 @@ crates/
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
    ├─ job.rs       # one install or update from download to result; System and Installer traits
+   ├─ look.rs      # colours, shapes and font of the suite, dark and light
    ├─ system.rs    # RealSystem: download, process list, running installers
    ├─ computer.rs  # Computer: environment, settings and download folder for the workers
    ├─ github.rs    # GithubSource (api.github.com, one ureq agent, 10 s timeout)

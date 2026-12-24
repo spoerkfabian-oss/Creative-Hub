@@ -125,6 +125,17 @@ pub fn update_hub(
     });
 }
 
+/// Remembers whether the window of `ctx` has the light look.
+pub fn save_look(computer: Arc<Computer>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        // Not saved means only that the hub starts with the former look.
+        // The look is read once the settings are ours, so the last of quick clicks counts.
+        let _ = computer
+            .store()
+            .change(|s| s.set_light(ctx.theme() == egui::Theme::Light));
+    });
+}
+
 /// Starts the program file `program` of the app `id`.
 pub fn start(installer: Arc<dyn Installer>, id: AppId, program: PathBuf, reply: Reply) {
     std::thread::spawn(move || {

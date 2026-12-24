@@ -35,13 +35,14 @@ fn program_name(app: &AppInfo, platform: Platform) -> &'static str {
 
 /// The name of a running program that must be closed before a Windows setup of `app` runs. The
 /// setups end every program of the app's name without asking, whatever folder it is in, and
-/// they may replace a copy the hub does not know.
+/// they may replace a copy the hub does not know. Its helper programs are not ended, but their files
+/// are locked while they run, so the setup would fail halfway.
 pub fn blocking_setup<'p>(app: &AppInfo, processes: &'p [Process]) -> Option<&'p str> {
-    let name = program_name(app, Platform::Windows);
-    processes
-        .iter()
-        .map(|p| p.name.as_str())
-        .find(|n| n.eq_ignore_ascii_case(name))
+    let main = program_name(app, Platform::Windows);
+    processes.iter().map(|p| p.name.as_str()).find(|name| {
+        let mut names = app.helpers_windows.iter().chain([&main]);
+        names.any(|n| n.eq_ignore_ascii_case(name))
+    })
 }
 
 /// The name of a running program that must be closed before the `app` installed in `dir` is
@@ -76,10 +77,9 @@ pub fn blocking<'p>(
                 let path = comparable(path, platform);
                 path == program || (!shared && path.starts_with(&folder))
             }
-            None => match platform {
-                Platform::Windows => p.name.eq_ignore_ascii_case(name),
-                Platform::Linux => p.name == name,
-            },
+            // On Linux only programs of other users hide their path, such as a system service
+            // that happens to have the same name. The user could not close those.
+            None => platform == Platform::Windows && p.name.eq_ignore_ascii_case(name),
         })
         .map(|p| p.name.as_str())
 }
@@ -137,6 +137,19 @@ mod tests {
     }
 
     #[test]
+    fn a_setup_is_blocked_by_helper_programs() {
+        let timesaver = app(AppId::Timesaver).unwrap();
+        let helper = [process("Trace-App.exe", r"D:\Tools\trace-app.exe")];
+        assert_eq!(blocking_setup(timesaver, &helper), Some("Trace-App.exe"));
+        // These usually run from elsewhere: other programs and Claude's plugin have own copies.
+        let copies = [
+            process("ffmpeg.exe", r"D:\Video\ffmpeg.exe"),
+            process("musiton-mcp.exe", r"D:\Plugins\musiton\musiton-mcp.exe"),
+        ];
+        assert_eq!(blocking_setup(app(AppId::Musiton).unwrap(), &copies), None);
+    }
+
+    #[test]
     fn linux_programs() {
         let linux = Platform::Linux;
         let ungine = |path| blocks(AppId::Ungine, linux, "/opt/ungine", process("x", path));
@@ -144,6 +157,13 @@ mod tests {
         assert!(ungine("/opt/ungine/bin/UngineEditor (deleted)"));
         assert!(ungine("/opt/ungine/bin/UnginePlayer"));
         assert!(!ungine("/opt/ungine2/x"));
+        // Microsoft's `sysmon` runs as a service of the system.
+        let sysmon = |path| {
+            let dir = "/opt/sysmon-desktop";
+            blocks(AppId::SysMon, linux, dir, process("sysmon", path))
+        };
+        assert!(sysmon("/opt/sysmon-desktop/sysmon"));
+        assert!(!sysmon(""));
         // Soundify's package shares its folder with the whole system.
         let soundify = |path| blocks(AppId::Soundify, linux, "/usr/bin", process("x", path));
         // Joined as `blocking` does it: on Windows, where this test runs too, with a `\`.

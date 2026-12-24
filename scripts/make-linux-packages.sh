@@ -32,7 +32,8 @@ stage() {
         "$dest/usr/share/metainfo/io.github.spoerkfabian_oss.CreativeHub.metainfo.xml"
     install -Dm644 crates/hub-app/assets/icon-256.png \
         "$dest/usr/share/icons/hicolor/256x256/apps/creative-hub.png"
-    install -Dm644 -t "$dest/usr/share/doc/creative-hub" LICENSE-MIT LICENSE-APACHE
+    install -Dm644 -t "$dest/usr/share/doc/creative-hub" LICENSE-MIT LICENSE-APACHE \
+        crates/hub-app/assets/fonts/OFL.txt
 }
 
 # Refreshes the menu and icon caches after installing and removing.
@@ -74,7 +75,7 @@ Name:           creative-hub
 Version:        $version
 Release:        1
 Summary:        Launcher for the Creative suite
-License:        MIT OR Apache-2.0
+License:        (MIT OR Apache-2.0) AND OFL-1.1
 URL:            https://github.com/spoerkfabian-oss/Creative-Hub
 BuildArch:      x86_64
 AutoReqProv:    no
@@ -109,6 +110,7 @@ cp "$rpm"/RPMS/x86_64/*.rpm "$out/CreativeHub-linux-x86_64.rpm"
 # --- .tar.gz ---
 port="$work/CreativeHub"
 install -Dm755 -t "$port" "$work/creative-hub"
-install -m644 "$work/build.txt" LICENSE-MIT LICENSE-APACHE "$port/"
+install -m644 "$work/build.txt" LICENSE-MIT LICENSE-APACHE \
+    crates/hub-app/assets/fonts/OFL.txt "$port/"
 tar -czf "$out/CreativeHub-linux-x86_64.tar.gz" --owner=0 --group=0 -C "$work" CreativeHub
 ls -l "$out"
