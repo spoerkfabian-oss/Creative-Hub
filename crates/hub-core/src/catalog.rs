@@ -351,25 +351,25 @@ static CATALOG: [AppInfo; 7] = [
         id: AppId::SysMon,
         name: "SysMon",
         repo: "spoerkfabian-oss/SysMon",
-        description: "System monitor",
+        description: "Disk space and hardware monitor (Linux only)",
         exe_windows: "SysMon.exe",
         exe_linux: "sysmon",
         helpers_windows: &[],
-        dirs_windows: &[DirTemplate::LocalAppData("SysMon")],
-        dirs_linux: &[DirTemplate::Absolute("/opt/sysmon")],
-        linux_package_dir: "/opt/sysmon",
-        linux_package: "sysmon",
+        dirs_windows: &[],
+        dirs_linux: &[DirTemplate::Absolute("/opt/sysmon-desktop")],
+        linux_package_dir: "/opt/sysmon-desktop",
+        linux_package: "sysmon-desktop",
         version_rule: VersionRule::Part(3),
         setup_kind: SetupKind::PerUser,
         assets: AssetPatterns {
-            setup: exact("SysMon-setup.exe"),
-            portable: exact("SysMon-portable.zip"),
+            setup: None,
+            portable: None,
             deb: exact("SysMon-linux-amd64.deb"),
-            rpm: exact("SysMon-linux-x86_64.rpm"),
+            rpm: None,
             tar_gz: exact("SysMon-linux-x86_64.tar.gz"),
         },
         hint: None,
-        verified: false,
+        verified: true,
     },
 ];
 
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn apps_without_releases_are_not_verified() {
         for a in catalog() {
-            let planned = matches!(a.id, AppId::Knowlify | AppId::SysMon);
+            let planned = a.id == AppId::Knowlify;
             assert_eq!(a.verified, !planned, "{}", a.name);
         }
     }
