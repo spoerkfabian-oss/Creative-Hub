@@ -344,8 +344,8 @@ static CATALOG: [AppInfo; 7] = [
             rpm: exact("Knowlify-linux-x86_64.rpm"),
             tar_gz: exact("Knowlify-linux-x86_64.tar.gz"),
         },
-        hint: None,
-        verified: false,
+        hint: Some("If Claude Code uses Knowlify, close it first"),
+        verified: true,
     },
     AppInfo {
         id: AppId::SysMon,
@@ -456,14 +456,6 @@ mod tests {
     fn app_finds_each_id() {
         for a in catalog() {
             assert_eq!(app(a.id).map(|f| f.id), Some(a.id));
-        }
-    }
-
-    #[test]
-    fn apps_without_releases_are_not_verified() {
-        for a in catalog() {
-            let planned = a.id == AppId::Knowlify;
-            assert_eq!(a.verified, !planned, "{}", a.name);
         }
     }
 

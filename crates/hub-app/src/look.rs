@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use egui::{
     vec2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
-    Frame, Margin, RichText, Shadow, Stroke, Style, TextStyle, Theme, Visuals,
+    Frame, Margin, Response, RichText, Shadow, Stroke, Style, TextStyle, Theme, Ui,
 };
 
 /// The filled part of progress bars.
@@ -122,10 +122,25 @@ pub fn title(text: &str) -> RichText {
         .strong()
 }
 
-/// The button for what the user most likely wants: in the colour of selected things.
-pub fn main_button<'a>(text: &str, visuals: &Visuals) -> Button<'a> {
-    let selection = &visuals.selection;
-    Button::new(RichText::new(text).color(selection.stroke.color)).fill(selection.bg_fill)
+/// Shows the button for what the user most likely wants: in the colour of selected things.
+/// Like other buttons it turns brighter under the mouse and with the Tab key.
+pub fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    ui.scope(|ui| {
+        let v = ui.visuals_mut();
+        let (fill, text_color) = (v.selection.bg_fill, v.selection.stroke.color);
+        let w = &mut v.widgets;
+        for (state, change) in [
+            (&mut w.noninteractive, 0.0),
+            (&mut w.inactive, 0.0),
+            (&mut w.hovered, 0.15),
+            (&mut w.active, 0.3),
+        ] {
+            state.weak_bg_fill = fill.lerp_to_gamma(text_color, change);
+            state.fg_stroke.color = text_color;
+        }
+        ui.add_enabled(enabled, Button::new(text))
+    })
+    .inner
 }
 
 /// The frame of an area: a flat box with a thin gap to its neighbours.
