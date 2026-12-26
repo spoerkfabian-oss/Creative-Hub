@@ -72,3 +72,4 @@
 - 2026-12-24: Knowlify can be installed and updated; the blue buttons react to the mouse and the Tab key.
 - 2026-12-26: phase 6: news on the cards, desktop messages, removing apps, SysMon's background process no longer blocks its update.
 - 2026-12-26: "Older builds…" added (owner picked it from a list of ideas; the ideas for the other apps went to their sessions). The apps keep their five newest builds, so the hub can go back at most four.
+- 2026-12-26: The owner tried `build-10` on their Linux laptop and reported that everything worked. Windows and Fedora are still untried.
