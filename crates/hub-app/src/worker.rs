@@ -19,6 +19,8 @@ pub enum Msg {
     Local(AppId, Installed),
     /// The newest release of an app.
     Latest(AppId, Result<Release, FetchError>),
+    /// All builds of an app that are still offered.
+    Builds(AppId, Result<Vec<Release>, FetchError>),
     /// An install, update or removal ended.
     JobDone(AppId, Result<(), JobError>),
     /// The hub was updated and starts again: this window has to close.
@@ -72,23 +74,40 @@ pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Computer, reply
     }
 }
 
-/// Installs or updates `app`. `agreed`: the chosen folder whose files the user has just allowed
-/// the hub to replace.
+/// Asks for all builds of `app`.
+pub fn list_builds(source: Arc<dyn ReleaseSource>, app: &'static AppInfo, reply: Reply) {
+    std::thread::spawn(move || reply.send(Msg::Builds(app.id, source.all(app.repo))));
+}
+
+/// What the user decided along with an install, to be remembered.
+#[derive(Debug, Default)]
+pub struct Decision {
+    /// The chosen folder whose files the user has just allowed the hub to replace.
+    pub agreed: Option<PathBuf>,
+    /// The newer build which the user does not want.
+    pub skip: Option<u64>,
+}
+
+/// Installs or updates `app`.
 pub fn install(
     installer: Arc<dyn Installer>,
     computer: Arc<Computer>,
     app: &'static AppInfo,
     release: Release,
     progress: Arc<Progress>,
-    agreed: Option<PathBuf>,
+    decision: Decision,
     reply: Reply,
 ) {
     std::thread::spawn(move || {
-        if let Some(dir) = agreed {
+        if let Some(dir) = decision.agreed {
             // Not saved means only that the user is asked again next time.
             let _ = computer.store().change(|s| s.agree_to_folder(app.id, &dir));
         }
         let result = installer.install(&computer, app, &release, &progress);
+        if let (Ok(()), Some(build)) = (&result, decision.skip) {
+            // Not saved means only that "Update all" installs that build after the next start.
+            let _ = computer.store().change(|s| s.skip(app.id, build));
+        }
         reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::JobDone(app.id, result));
     });
@@ -222,6 +241,10 @@ mod tests {
                 asked.push(repo.to_owned());
             }
             Ok(release(Some(7), None))
+        }
+
+        fn all(&self, repo: &str) -> Result<Vec<Release>, FetchError> {
+            self.latest(repo).map(|r| vec![r])
         }
     }
 

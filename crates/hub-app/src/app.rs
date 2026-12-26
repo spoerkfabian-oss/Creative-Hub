@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use hub_core::catalog::{catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
+use hub_core::release::Release;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
@@ -14,8 +15,8 @@ use crate::job::{Installer, Progress, Stage};
 use crate::look;
 use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs, Question};
 use crate::worker::{
-    check_releases, install, locate, refresh, remove, save_look, start, tell, update_hub,
-    FolderPicker, Msg, Reply,
+    check_releases, install, list_builds, locate, refresh, remove, save_look, start, tell,
+    update_hub, Decision, FolderPicker, Msg, Reply,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -117,9 +118,13 @@ impl HubApp {
             services.computer.clone(),
             reply.clone(),
         );
+        let mut cards: Vec<_> = catalog().iter().map(AppCard::checking).collect();
+        for card in &mut cards {
+            card.skipped = services.computer.store().settings().skipped(card.info.id);
+        }
         let unanswered = services.computer.checked().count();
         HubApp {
-            cards: catalog().iter().map(AppCard::checking).collect(),
+            cards,
             own: services
                 .computer
                 .hub
@@ -167,9 +172,14 @@ impl HubApp {
             let id = match &msg {
                 Msg::Local(id, _)
                 | Msg::Latest(id, _)
+                | Msg::Builds(id, _)
                 | Msg::JobDone(id, _)
                 | Msg::Problem(id, _) => *id,
                 Msg::HubUpdated => AppId::Hub,
+            };
+            let skipped = match &msg {
+                Msg::JobDone(..) => self.services.computer.store().settings().skipped(id),
+                _ => None,
             };
             let Some(card) = self.card(id) else {
                 continue;
@@ -186,7 +196,13 @@ impl HubApp {
                 Msg::Latest(_, Err(e))
                     if e != FetchError::NoRelease && matches!(card.latest, Some(Ok(_))) => {}
                 Msg::Latest(_, latest) => card.latest = Some(latest),
+                Msg::Builds(_, Ok(builds)) => card.builds = Some(builds),
+                Msg::Builds(_, Err(e)) => {
+                    card.asking = card.asking.filter(|q| *q != Question::Older);
+                    card.message = Some(format!("The older builds could not be listed: {e}"));
+                }
                 Msg::JobDone(_, result) => {
+                    card.skipped = skipped.filter(|_| result.is_ok()).or(card.skipped);
                     let updated = result.is_ok();
                     card.message = result.err().map(|e| e.to_string());
                     self.job_ended(updated);
@@ -310,6 +326,16 @@ impl HubApp {
                 }
             }
             Action::OpenFolder(id) => self.open_folder(id),
+            Action::ShowOlder(id) => {
+                let (source, reply) = (self.services.source.clone(), self.reply.clone());
+                if let Some(card) = self.card(id).filter(|c| c.can_go_back()) {
+                    card.asking = Some(Question::Older);
+                    card.builds = None;
+                    card.message = None;
+                    list_builds(source, card.info, reply);
+                }
+            }
+            Action::InstallOlder(id, build) => self.go_back(id, build),
             Action::ShowVersions(id) => {
                 if let Some(repo) = self.card(id).map(|c| c.info.repo) {
                     self.open(format!("https://github.com/{repo}/releases"));
@@ -387,14 +413,33 @@ impl HubApp {
     /// Installs or updates `id` in the background, unless a job runs already. A folder the user
     /// had to be asked for counts as allowed only if the card asked.
     fn start_job(&mut self, id: AppId) {
+        if let Some(Ok(release)) = self.card(id).and_then(|c| c.latest.clone()) {
+            self.start_install(id, release, None);
+        }
+    }
+
+    /// Installs the older `build` of `id`, and remembers that the newest one is not wanted.
+    fn go_back(&mut self, id: AppId, build: u64) {
+        let env = self.services.computer.env.clone();
+        let Some(card) = self.card(id).filter(|c| c.can_go_back()) else {
+            return;
+        };
+        let older = card.older_builds(&env);
+        let chosen = older.into_iter().find(|r| r.version.build == Some(build));
+        let newest = card.builds.iter().flatten().filter_map(|r| r.version.build);
+        if let (Some(release), skip) = (chosen.cloned(), newest.max()) {
+            self.start_install(id, release, skip);
+        }
+    }
+
+    /// Installs `release` of `id` unless a job runs already; `skip`: the build the user does not
+    /// want.
+    fn start_install(&mut self, id: AppId, release: Release, skip: Option<u64>) {
         if self.job.is_some() {
             return;
         }
         let (services, reply) = (self.services.clone(), self.reply.clone());
         let Some(card) = self.card(id) else {
-            return;
-        };
-        let Some(Ok(release)) = card.latest.clone() else {
             return;
         };
         card.message = None;
@@ -410,7 +455,10 @@ impl HubApp {
         if id == AppId::Hub {
             update_hub(installer, computer, release, progress, reply);
         } else {
-            install(installer, computer, info, release, progress, agreed, reply);
+            let decision = Decision { agreed, skip };
+            install(
+                installer, computer, info, release, progress, decision, reply,
+            );
         }
     }
 
@@ -591,7 +639,6 @@ impl eframe::App for HubApp {
 mod tests {
     use hub_core::catalog::AppInfo;
     use hub_core::install::InstallKind;
-    use hub_core::release::Release;
 
     use super::*;
     use crate::computer::OwnCopy;
@@ -604,6 +651,10 @@ mod tests {
     impl ReleaseSource for Nothing {
         fn latest(&self, _repo: &str) -> Result<Release, FetchError> {
             Err(FetchError::NoRelease)
+        }
+
+        fn all(&self, _repo: &str) -> Result<Vec<Release>, FetchError> {
+            Ok([42, 41, 40].map(|b| release(Some(b), None)).to_vec())
         }
     }
 
@@ -631,6 +682,31 @@ mod tests {
                 return Ok(());
             }
             Err(std::io::Error::other("no"))
+        }
+
+        fn tell(&self, _: &str, _: &str) {}
+    }
+
+    /// Installs without a problem.
+    struct Works;
+
+    impl Installer for Works {
+        fn install(
+            &self,
+            _: &Computer,
+            _: &'static AppInfo,
+            _: &Release,
+            _: &Progress,
+        ) -> Result<(), JobError> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &Computer, _: &'static AppInfo) -> Result<(), JobError> {
+            Ok(())
+        }
+
+        fn start(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
         }
 
         fn tell(&self, _: &str, _: &str) {}
@@ -679,6 +755,8 @@ mod tests {
             latest: Some(Ok(release(Some(42), None))),
             message: Some("old".to_owned()),
             asking: None,
+            builds: None,
+            skipped: None,
         }];
         // The results of the first check are not wanted here.
         let (tx, rx) = mpsc::channel();
@@ -796,6 +874,34 @@ mod tests {
         }
         assert_eq!(app.cards[0].installed, Some(Installed::NotInstalled));
         assert_eq!(app.cards[0].message, None);
+    }
+
+    #[test]
+    fn after_going_back_the_newest_build_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.services.installer = Arc::new(Works);
+        app.execute(Action::InstallOlder(id, 40));
+        assert!(app.job.is_none(), "the builds are not known yet");
+        app.execute(Action::ShowOlder(id));
+        take_next(&mut app);
+        app.execute(Action::InstallOlder(id, 42));
+        assert!(app.job.is_none(), "not an older one");
+        app.execute(Action::InstallOlder(id, 40));
+        while app.job.is_some() {
+            take_next(&mut app);
+        }
+        assert_eq!(app.cards[0].skipped, Some(42));
+        app.cards[0].installed = Some(portable(Some(40)));
+        app.execute(Action::UpdateAll);
+        assert!(app.job.is_none());
+        // It is remembered, and a click on the card's own button still updates.
+        let settings = tmp.path().join("settings.json");
+        let store = hub_core::settings::Store::load(settings);
+        assert_eq!(store.settings().skipped(id), Some(42));
+        app.execute(Action::Update(id));
+        assert!(app.job.is_some());
     }
 
     #[test]
@@ -955,6 +1061,8 @@ mod tests {
             latest: Some(Ok(release(Some(42), None))),
             message: None,
             asking: None,
+            builds: None,
+            skipped: None,
         });
         app
     }

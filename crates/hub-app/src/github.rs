@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use hub_core::release::{parse_release, Release};
+use hub_core::release::{parse_release, parse_releases, Release};
 use hub_core::source::{FetchError, ReleaseSource};
 
 /// How long one request may take in all.
@@ -29,11 +29,20 @@ impl Default for GithubSource {
 
 impl ReleaseSource for GithubSource {
     fn latest(&self, repo: &str) -> Result<Release, FetchError> {
+        Ok(parse_release(&self.ask(repo, "releases/latest")?)?)
+    }
+
+    fn all(&self, repo: &str) -> Result<Vec<Release>, FetchError> {
+        Ok(parse_releases(&self.ask(repo, "releases?per_page=30")?)?)
+    }
+}
+
+impl GithubSource {
+    /// The body of GitHub's answer to `question` about `repo`.
+    fn ask(&self, repo: &str, question: &str) -> Result<String, FetchError> {
         let response = self
             .agent
-            .get(format!(
-                "https://api.github.com/repos/{repo}/releases/latest"
-            ))
+            .get(format!("https://api.github.com/repos/{repo}/{question}"))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .call()
@@ -44,28 +53,20 @@ impl ReleaseSource for GithubSource {
             .get("x-ratelimit-remaining")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let body = if (200..300).contains(&status) {
-            response
-                .into_body()
-                .read_to_string()
-                .map_err(|e| FetchError::Offline(e.to_string()))?
-        } else {
-            String::new()
-        };
-        answer(status, remaining.as_deref(), &body)
+        check(status, remaining.as_deref())?;
+        response
+            .into_body()
+            .read_to_string()
+            .map_err(|e| FetchError::Offline(e.to_string()))
     }
 }
 
-/// What an HTTP answer means, from its status, its `x-ratelimit-remaining` header and its body.
+/// What an HTTP answer means, from its status and its `x-ratelimit-remaining` header.
 /// A 403 is the request limit only when no requests remain; otherwise GitHub refused for
 /// another reason.
-fn answer(
-    status: u16,
-    ratelimit_remaining: Option<&str>,
-    body: &str,
-) -> Result<Release, FetchError> {
+fn check(status: u16, ratelimit_remaining: Option<&str>) -> Result<(), FetchError> {
     match status {
-        200..=299 => Ok(parse_release(body)?),
+        200..=299 => Ok(()),
         404 => Err(FetchError::NoRelease),
         429 => Err(FetchError::RateLimited),
         403 if ratelimit_remaining.map(str::trim) == Some("0") => Err(FetchError::RateLimited),
@@ -77,33 +78,24 @@ fn answer(
 
 #[cfg(test)]
 mod tests {
-    use hub_core::release::ReleaseError;
-
     use super::*;
 
     #[test]
     fn statuses_map_to_plain_errors() {
-        assert_eq!(answer(404, None, ""), Err(FetchError::NoRelease));
-        assert_eq!(answer(429, None, ""), Err(FetchError::RateLimited));
-        assert!(matches!(answer(500, None, ""), Err(FetchError::Offline(_))));
-        assert!(matches!(answer(301, None, ""), Err(FetchError::Offline(_))));
+        assert_eq!(check(200, Some("0")), Ok(()));
+        assert_eq!(check(404, None), Err(FetchError::NoRelease));
+        assert_eq!(check(429, None), Err(FetchError::RateLimited));
+        assert!(matches!(check(500, None), Err(FetchError::Offline(_))));
+        assert!(matches!(check(301, None), Err(FetchError::Offline(_))));
     }
 
     #[test]
     fn a_403_is_the_rate_limit_only_when_no_requests_remain() {
-        assert_eq!(answer(403, Some("0"), ""), Err(FetchError::RateLimited));
+        assert_eq!(check(403, Some("0")), Err(FetchError::RateLimited));
         let refused = Err(FetchError::Offline(
             "GitHub answered with status 403".to_owned(),
         ));
-        assert_eq!(answer(403, Some("59"), ""), refused);
-        assert_eq!(answer(403, None, ""), refused);
-    }
-
-    #[test]
-    fn a_damaged_body_is_a_bad_answer() {
-        assert_eq!(
-            answer(200, Some("59"), "not json"),
-            Err(FetchError::BadAnswer(ReleaseError::BadJson))
-        );
+        assert_eq!(check(403, Some("59")), refused);
+        assert_eq!(check(403, None), refused);
     }
 }

@@ -127,6 +127,26 @@ pub enum ReleaseError {
 /// download URL are left out.
 pub fn parse_release(json: &str) -> Result<Release, ReleaseError> {
     let value: serde_json::Value = serde_json::from_str(json).map_err(|_| ReleaseError::BadJson)?;
+    read_release(&value)
+}
+
+/// Reads the JSON of `GET /repos/<owner>/<repo>/releases`: the published releases with a build
+/// number, newest first. Entries that cannot be read are left out.
+pub fn parse_releases(json: &str) -> Result<Vec<Release>, ReleaseError> {
+    let list: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|_| ReleaseError::BadJson)?;
+    let mut releases: Vec<Release> = list
+        .iter()
+        .filter(|r| r["draft"] != true && r["prerelease"] != true)
+        .filter_map(|r| read_release(r).ok())
+        .filter(|r| r.version.build.is_some())
+        .collect();
+    releases.sort_by_key(|r| std::cmp::Reverse(r.version.build));
+    Ok(releases)
+}
+
+/// One release of GitHub's answer.
+fn read_release(value: &serde_json::Value) -> Result<Release, ReleaseError> {
     let tag = value
         .get("tag_name")
         .and_then(|t| t.as_str())
@@ -423,6 +443,16 @@ mod tests {
         assert_eq!(r.notes, "First line\nSecond");
         let r = parse_release(r#"{"tag_name":"build-1","body":" \n "}"#).unwrap();
         assert_eq!(r.notes, "");
+    }
+
+    #[test]
+    fn a_list_holds_the_published_builds_newest_first() {
+        let list = parse_releases(include_str!("../tests/fixtures/musiton-releases.json"));
+        let builds = |r: &Release| r.version.build;
+        let list: Vec<_> = list.unwrap().iter().filter_map(builds).collect();
+        assert_eq!(list, [42, 41, 40]);
+        assert_eq!(parse_releases("{}"), Err(ReleaseError::BadJson));
+        assert_eq!(parse_releases("[7]"), Ok(Vec::new()));
     }
 
     #[test]
