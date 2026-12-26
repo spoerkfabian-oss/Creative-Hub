@@ -161,7 +161,8 @@ pub struct AppInfo {
     /// `musiton-mcp.exe`, of which Claude's plugin runs a copy of its own.
     pub helpers_windows: &'static [&'static str],
     /// The argument with which the app's program runs without a window and, after an update, goes
-    /// on as the new version by itself. Such a process does not block an update.
+    /// on as the new version by itself; after a removal it ends by itself. Such a process blocks
+    /// neither.
     pub background: Option<&'static str>,
     /// Install folders searched on Windows, in order.
     pub dirs_windows: &'static [DirTemplate],

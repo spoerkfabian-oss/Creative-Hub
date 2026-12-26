@@ -156,13 +156,12 @@ const MAX_NEWS_LINES: usize = 6;
 const MAX_NEWS_CHARS: usize = 240;
 
 /// Starts of lines that tell the user nothing, most of them added by git and GitHub.
-const NO_NEWS: [&str; 8] = [
+const NO_NEWS: [&str; 7] = [
     "Merge pull request ",
     "Merge branch ",
     "Co-Authored-By:",
     "Claude-Session:",
     "Built from ",
-    "Build ",
     // SysMon's releases always carry the same text.
     "For 64-bit Zorin OS",
     "---",
@@ -179,7 +178,12 @@ fn news(body: &str) -> String {
         if heading && end.contains(&text.to_lowercase().as_str()) {
             break;
         }
-        if text.is_empty() || NO_NEWS.iter().any(|start| text.starts_with(start)) {
+        // What the workflows write when there is no text.
+        let only_build = text.strip_prefix("Build ").and_then(parse_number);
+        if text.is_empty()
+            || only_build.is_some()
+            || NO_NEWS.iter().any(|start| text.starts_with(start))
+        {
             continue;
         }
         if lines.len() == MAX_NEWS_LINES {
@@ -406,6 +410,7 @@ mod tests {
         assert_eq!(news(body), plain);
         assert_eq!(news("Merge pull request #5 from x/y"), "");
         assert_eq!(news("Build 7"), "");
+        assert_eq!(news("Build the piano roll"), "Build the piano roll");
         // Long texts are cut, also between characters of several bytes.
         assert_eq!(news(&"ü\n".repeat(50)).lines().count(), MAX_NEWS_LINES + 1);
         assert_eq!(news(&"ü".repeat(999)).chars().count(), MAX_NEWS_CHARS + 1);
