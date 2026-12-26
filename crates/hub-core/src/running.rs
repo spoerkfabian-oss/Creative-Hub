@@ -1,5 +1,6 @@
 //! Whether an app runs, judged from the list of running programs.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::catalog::{AppId, AppInfo, Platform};
@@ -12,6 +13,8 @@ pub struct Process {
     pub name: String,
     /// Its program file (`None` if the system does not tell).
     pub program: Option<PathBuf>,
+    /// What it was started with, without its own name.
+    pub args: Vec<OsString>,
 }
 
 /// A path as text that can be compared: on Windows upper and lower case and both kinds of
@@ -46,7 +49,8 @@ pub fn blocking_setup<'p>(app: &AppInfo, processes: &'p [Process]) -> Option<&'p
 }
 
 /// The name of a running program that must be closed before the `app` installed in `dir` is
-/// replaced: its program, or a helper program out of the same folder.
+/// replaced: its program, or a helper program out of the same folder. A process that only works
+/// in the background ([`AppInfo::background`]) need not be closed.
 pub fn blocking<'p>(
     app: &AppInfo,
     platform: Platform,
@@ -70,8 +74,10 @@ pub fn blocking<'p>(
         folder.push(separator);
     }
     let name = program_name(app, platform);
+    let background = |p: &Process| app.background.is_some_and(|b| p.args == [b]);
     processes
         .iter()
+        .filter(|p| !background(p))
         .find(|p| match &p.program {
             Some(path) => {
                 let path = comparable(path, platform);
@@ -94,6 +100,7 @@ mod tests {
         Process {
             name: name.to_owned(),
             program: (!program.is_empty()).then(|| PathBuf::from(program)),
+            args: Vec::new(),
         }
     }
 
@@ -164,6 +171,15 @@ mod tests {
         };
         assert!(sysmon("/opt/sysmon-desktop/sysmon"));
         assert!(!sysmon(""));
+        // SysMon's part without a window goes on as the new version by itself.
+        let with = |args: &[&str]| {
+            let mut process = process("sysmon", "/opt/sysmon-desktop/sysmon");
+            process.args = args.iter().map(OsString::from).collect();
+            blocks(AppId::SysMon, linux, "/opt/sysmon-desktop", process)
+        };
+        assert!(!with(&["--background"]));
+        assert!(with(&["--tab", "hardware"]));
+        assert!(with(&["--background", "/home"]));
         // Soundify's package shares its folder with the whole system.
         let soundify = |path| blocks(AppId::Soundify, linux, "/usr/bin", process("x", path));
         // Joined as `blocking` does it: on Windows, where this test runs too, with a `\`.
@@ -192,6 +208,7 @@ mod tests {
             let processes = [Process {
                 name: "x.exe".to_owned(),
                 program: Some(program.into()),
+                args: Vec::new(),
             }];
             let dir = Path::new(r"C:\Downloads");
             blocking(&HUB, Platform::Windows, dir, &processes).is_some()

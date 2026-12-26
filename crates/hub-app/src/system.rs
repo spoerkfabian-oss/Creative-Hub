@@ -48,7 +48,9 @@ impl System for RealSystem {
     fn processes(&self) -> std::io::Result<Vec<Process>> {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
         let mut system = sysinfo::System::new().map_err(std::io::Error::other)?;
-        let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
+        let kind = ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always);
         system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         // The hub itself runs, so an empty list means that it could not be read.
         if system.processes().is_empty() {
@@ -64,6 +66,7 @@ impl System for RealSystem {
             .map(|p| Process {
                 name: p.name().to_string_lossy().into_owned(),
                 program: p.exe().map(PathBuf::from),
+                args: p.cmd().iter().skip(1).cloned().collect(),
             })
             .collect())
     }
@@ -168,11 +171,16 @@ mod tests {
     fn running_programs_are_listed_with_their_file() {
         let cat = Path::new("/bin/cat").canonicalize().unwrap();
         // Waits for input until it is killed.
-        let mut child = Command::new(&cat).stdin(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(&cat)
+            .arg("-u")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
         let list = RealSystem::default().processes().unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(list.iter().any(|p| p.program.as_ref() == Some(&cat)));
+        let found = |p: &&Process| p.program.as_ref() == Some(&cat) && p.args == ["-u"];
+        assert!(list.iter().find(found).is_some());
     }
 
     #[cfg(unix)]

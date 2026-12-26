@@ -160,6 +160,9 @@ pub struct AppInfo {
     /// programs that do not usually run from elsewhere: not Musiton's `ffmpeg.exe`, nor
     /// `musiton-mcp.exe`, of which Claude's plugin runs a copy of its own.
     pub helpers_windows: &'static [&'static str],
+    /// The argument with which the app's program runs without a window and, after an update, goes
+    /// on as the new version by itself. Such a process does not block an update.
+    pub background: Option<&'static str>,
     /// Install folders searched on Windows, in order.
     pub dirs_windows: &'static [DirTemplate],
     /// Install folders searched on Linux, in order.
@@ -214,6 +217,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "bin/UngineEditor.exe",
         exe_linux: "bin/UngineEditor",
         helpers_windows: &["UnginePlayer.exe", "UngineCook.exe"],
+        background: None,
         dirs_windows: &[DirTemplate::ProgramFiles("Ungine")],
         dirs_linux: &[DirTemplate::Absolute("/opt/ungine")],
         linux_package_dir: "/opt/ungine",
@@ -238,6 +242,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "Musiton.exe",
         exe_linux: "musiton",
         helpers_windows: &["musiraw.exe"],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Musiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/musiton")],
         linux_package_dir: "/opt/musiton",
@@ -262,6 +267,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "Ambiton.exe",
         exe_linux: "ambiton",
         helpers_windows: &[],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Ambiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/ambiton")],
         linux_package_dir: "/opt/ambiton",
@@ -286,6 +292,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "Soundify.exe",
         exe_linux: "soundify",
         helpers_windows: &[],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Soundify")],
         dirs_linux: &[DirTemplate::Absolute("/usr/bin")],
         linux_package_dir: "/usr/bin",
@@ -310,6 +317,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "Timesaver.exe",
         exe_linux: "timesaver",
         helpers_windows: &["trace-app.exe"],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Timesaver")],
         dirs_linux: &[DirTemplate::Absolute("/opt/timesaver")],
         linux_package_dir: "/opt/timesaver",
@@ -334,6 +342,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "Knowlify.exe",
         exe_linux: "knowlify",
         helpers_windows: &[],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Knowlify")],
         dirs_linux: &[DirTemplate::Absolute("/opt/knowlify")],
         linux_package_dir: "/opt/knowlify",
@@ -358,6 +367,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "SysMon.exe",
         exe_linux: "sysmon",
         helpers_windows: &[],
+        background: Some("--background"),
         dirs_windows: &[],
         dirs_linux: &[DirTemplate::Absolute("/opt/sysmon-desktop")],
         linux_package_dir: "/opt/sysmon-desktop",
@@ -382,6 +392,7 @@ static CATALOG: [AppInfo; 8] = [
         exe_windows: "Vaultiton.exe",
         exe_linux: "vaultiton",
         helpers_windows: &[],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Vaultiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/vaultiton")],
         linux_package_dir: "/opt/vaultiton",
@@ -412,6 +423,7 @@ pub static HUB: AppInfo = AppInfo {
     exe_windows: "creative-hub.exe",
     exe_linux: "creative-hub",
     helpers_windows: &[],
+    background: None,
     dirs_windows: &[],
     dirs_linux: &[],
     linux_package_dir: "/opt/creative-hub",

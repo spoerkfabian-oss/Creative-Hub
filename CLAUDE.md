@@ -15,10 +15,9 @@ Read `ARCHITECTURE.md`, `ROADMAP.md` and `NOTES.md` before every session.
   (what was built, decisions, known issues), push.
 - Only ask the owner when a decision is irreversible (file format, licence, public API),
   costs money, or something is truly blocking. Otherwise decide and record it in `NOTES.md`.
-- Agents: `planner` plans non-trivial tasks; always one `code-reviewer` after every change;
-  all three reviewers (`team-review` skill) only when the owner asks; `coder-a` + `coder-b`
-  (`pair-coding` skill) for big tasks or when the owner asks (owner decision 2026-12-23: the hub
-  is built with the agents).
+- Agents only when necessary, and then with Sonnet 5.6 (owner decision 2026-12-26): one
+  `code-reviewer` for changes to installing, updating, removing or publishing; everything else is
+  checked with the tests alone. `planner`, `team-review` and `pair-coding` only when the owner asks.
 - Explain user-visible results in plain language (what to click to test it).
 
 ## Hard rules

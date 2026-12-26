@@ -460,6 +460,7 @@ pub(crate) mod tests {
         exe_windows: "Musiton.exe",
         exe_linux: "musiton",
         helpers_windows: &[],
+        background: None,
         dirs_windows: &[DirTemplate::LocalAppData("Musiton")],
         dirs_linux: &[DirTemplate::Absolute("/opt/musiton")],
         linux_package_dir: "/opt/musiton",

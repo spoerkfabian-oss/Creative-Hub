@@ -500,6 +500,7 @@ mod tests {
         vec![Process {
             name: "Musiton.exe".to_owned(),
             program: Some(path),
+            args: Vec::new(),
         }]
     }
 
