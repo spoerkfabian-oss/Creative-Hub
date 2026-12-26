@@ -168,6 +168,8 @@ pub fn look_closed(
     reply: Reply,
 ) {
     std::thread::spawn(move || {
+        // The app may have been removed or updated in another way while it was waited for.
+        reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::Closed(app.id, installer.closed(&computer, app)));
     });
 }

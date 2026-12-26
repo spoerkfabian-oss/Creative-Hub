@@ -96,6 +96,8 @@ pub struct HubApp {
 /// An install that waits until the app is closed.
 struct Pending {
     id: AppId,
+    /// The app was not installed yet.
+    new: bool,
     /// The chosen older release and the build not wanted any more (`None` = the newest).
     older: Option<(Release, u64)>,
 }
@@ -235,7 +237,15 @@ impl HubApp {
                 // The hourly check got no usable answer: what is known already still holds.
                 Msg::Latest(_, Err(e))
                     if e != FetchError::NoRelease && matches!(card.latest, Some(Ok(_))) => {}
-                Msg::Latest(_, latest) => card.latest = Some(latest),
+                Msg::Latest(_, latest) => {
+                    card.latest = Some(latest);
+                    // The missed builds could not be listed the last time: ask again.
+                    let newest = card.changes().first().and_then(|r| r.version.build);
+                    let listed = card.builds.iter().flatten().map(|r| r.version.build);
+                    if !listed.into_iter().any(|b| b == newest) {
+                        self.listed.remove(&id);
+                    }
+                }
                 Msg::Builds(_, Ok(builds)) => card.builds = Some(builds),
                 // The list was closed meanwhile, or a later question got its answer.
                 Msg::Builds(_, Err(_))
@@ -313,7 +323,9 @@ impl HubApp {
             return;
         }
         let env = &self.services.computer.env;
-        let updates = self.cards.iter().filter(|c| c.in_update_all(env));
+        let updates = self.cards.iter();
+        // An app that waits already may wait for an older build.
+        let updates = updates.filter(|c| c.closing.is_none() && c.in_update_all(env));
         let waiting = updates.map(|c| c.info.id).collect();
         self.start_batch(waiting, false);
     }
@@ -390,6 +402,8 @@ impl HubApp {
             Action::Locate(_) if self.job.is_some() => {}
             Action::Locate(id) => {
                 let (services, reply) = (self.services.clone(), self.reply.clone());
+                // The waiting install was meant for the folder known so far.
+                self.forget_pending(id);
                 if let Some(card) = self.card(id) {
                     card.message = None;
                     locate(services.pick_folder, services.computer, card.info, reply);
@@ -540,12 +554,32 @@ impl HubApp {
         self.reply.ctx.request_repaint_after(wait);
     }
 
-    /// Goes on with the install of `id` that waited until the app was closed.
+    /// Goes on with the install of `id` that waited until the app was closed, if it still makes
+    /// sense.
     fn go_on(&mut self, id: AppId) {
         let Some(at) = self.pending.iter().position(|p| p.id == id) else {
             return;
         };
-        match self.pending[at].older.clone() {
+        let (new, older) = (self.pending[at].new, self.pending[at].older.clone());
+        let env = self.services.computer.env.clone();
+        let Some(card) = self.card(id) else {
+            return;
+        };
+        // Only the user answers the card's question, and without a release nothing is known.
+        if card.asking.is_some() || !matches!(card.latest, Some(Ok(_))) {
+            return;
+        }
+        let wanted = match (new, &older) {
+            (true, _) => card.can_install(&env),
+            (false, Some(_)) => card.can_go_back(),
+            (false, None) => card.can_update(&env),
+        };
+        if !wanted {
+            // Removed or updated in another way meanwhile.
+            self.forget_pending(id);
+            return;
+        }
+        match older {
             Some((release, skip)) => self.start_install(id, release, Some(skip)),
             None => self.start_job(id),
         }
@@ -599,10 +633,11 @@ impl HubApp {
             .filter(|_| asked == Some(Question::Replace));
         let agreed = agreed.map(Path::to_path_buf);
         let info = card.info;
+        let new = card.installed == Some(Installed::NotInstalled);
         let progress = Arc::new(Progress::default());
         self.job = Some((id, progress.clone()));
         let older = skip.map(|build| (release.clone(), build));
-        self.installing = Some(Pending { id, older });
+        self.installing = Some(Pending { id, new, older });
         let (installer, computer) = (services.installer, services.computer);
         if id == AppId::Hub {
             update_hub(installer, computer, release, progress, reply);
@@ -1080,10 +1115,18 @@ mod tests {
             app.reply.tx.send(Msg::Closed(id, false)).unwrap();
             app.drain();
             assert!(app.job.is_none(), "still open");
-            app.look_for_closed(app.next_look);
-            while app.job.is_none() {
-                take_next(&mut app);
-            }
+            // "Update all" does not take the place of what waits.
+            app.execute(Action::UpdateAll);
+            assert!(app.job.is_none());
+            // Nor does an open question count as a yes.
+            app.cards[0].asking = Some(Question::Replace);
+            app.reply.tx.send(Msg::Closed(id, true)).unwrap();
+            app.drain();
+            assert!(app.job.is_none() && app.pending.len() == 1);
+            app.cards[0].asking = None;
+            app.reply.tx.send(Msg::Closed(id, true)).unwrap();
+            app.drain();
+            assert!(app.job.is_some());
             assert!(app.pending.is_empty() && app.cards[0].closing.is_none());
             finish(&mut app);
             assert_eq!(app.cards[0].message, None);
@@ -1100,6 +1143,16 @@ mod tests {
         app.execute(Action::Update(id));
         finish(&mut app);
         assert_eq!(app.pending.len(), 1);
+        // The look finds the app gone: there is nothing left to update.
+        app.look_for_closed(app.next_look);
+        while !app.pending.is_empty() {
+            take_next(&mut app);
+        }
+        assert!(app.job.is_none() && app.cards[0].closing.is_none());
+
+        app.cards[0].installed = Some(portable(Some(41)));
+        app.execute(Action::Update(id));
+        finish(&mut app);
         app.execute(Action::Cancel(id));
         assert!(app.pending.is_empty() && app.cards[0].closing.is_none());
         app.reply.tx.send(Msg::Closed(id, true)).unwrap();
@@ -1117,9 +1170,17 @@ mod tests {
         app.ask_for_missed();
         take_next(&mut app);
         assert_eq!(app.cards[0].builds.as_ref().map(Vec::len), Some(3));
+        let newest = || Msg::Latest(AppId::Musiton, Ok(release(Some(42), None)));
+        app.reply.tx.send(newest()).unwrap();
+        app.drain();
+        assert_eq!(app.listed.len(), 1, "they are known");
+        // After a failed answer only the next check asks again.
         app.cards[0].builds = None;
         app.ask_for_missed();
-        assert_eq!(app.listed.len(), 1);
+        assert!(app.rx.try_recv().is_err());
+        app.reply.tx.send(newest()).unwrap();
+        app.drain();
+        assert!(app.listed.is_empty());
     }
 
     #[test]

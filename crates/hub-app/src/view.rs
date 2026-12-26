@@ -209,7 +209,7 @@ impl AppCard {
 
     /// The releases an update brings, newest first: also those the user missed, once they are
     /// known.
-    fn changes(&self) -> Vec<&Release> {
+    pub fn changes(&self) -> Vec<&Release> {
         let Some(newest) = self.release() else {
             return Vec::new();
         };
