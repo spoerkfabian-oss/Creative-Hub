@@ -13,10 +13,13 @@ use hub_core::source::{FetchError, ReleaseSource};
 use crate::computer::Computer;
 use crate::job::{Installer, Progress, Stage};
 use crate::look;
-use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs, Question};
+use crate::view::{
+    header_ui, hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs, Question,
+};
+use crate::window_bar;
 use crate::worker::{
-    check_releases, install, list_builds, locate, refresh, remove, save_look, start, tell,
-    update_hub, Decision, FolderPicker, Msg, Reply,
+    check_releases, install, list_builds, locate, refresh, remove, save_frame, save_look, start,
+    tell, update_hub, Decision, FolderPicker, Msg, Reply,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -72,6 +75,8 @@ pub struct HubApp {
     unanswered: usize,
     /// New builds the user knows of: seen in the window or told on the desktop.
     known: HashMap<AppId, u64>,
+    /// The system draws the title bar, not the hub.
+    system_frame: bool,
     screenshot: Option<Screenshot>,
 }
 
@@ -122,6 +127,7 @@ impl HubApp {
         for card in &mut cards {
             card.skipped = services.computer.store().settings().skipped(card.info.id);
         }
+        let system_frame = services.computer.store().settings().system_frame();
         let unanswered = services.computer.checked().count();
         HubApp {
             cards,
@@ -141,6 +147,7 @@ impl HubApp {
             next_check: CHECK_INTERVAL,
             unanswered,
             known: HashMap::new(),
+            system_frame,
             screenshot: None,
         }
     }
@@ -349,6 +356,12 @@ impl HubApp {
                 let light = self.reply.ctx.theme() == egui::Theme::Dark;
                 look::set_light(&self.reply.ctx, light);
                 save_look(self.services.computer.clone(), self.reply.ctx.clone());
+            }
+            Action::ChangeFrame => {
+                self.system_frame = !self.system_frame;
+                let command = egui::ViewportCommand::Decorations(self.system_frame);
+                self.reply.ctx.send_viewport_cmd(command);
+                save_frame(self.services.computer.clone());
             }
         }
     }
@@ -607,7 +620,18 @@ impl eframe::App for HubApp {
                 ui.label(notice);
             });
         }
-        let mut actions = Vec::new();
+        let mut actions = egui::Panel::top("header")
+            .frame(look::background(ui.style()).inner_margin(0))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                let jobs = Jobs {
+                    running: self.job_view(),
+                    waiting: self.waiting(),
+                };
+                let env = &self.services.computer.env;
+                header_ui(ui, &self.cards, env, jobs, self.system_frame)
+            })
+            .inner;
         if let (Some(own), Some(hub)) = (&self.own, &self.services.computer.hub) {
             let jobs = Jobs {
                 running: self.job_view(),
@@ -615,9 +639,10 @@ impl eframe::App for HubApp {
             };
             if hub_has_news(own, hub.build, jobs) {
                 let env = &self.services.computer.env;
-                actions = egui::Panel::top("hub update")
+                let more = egui::Panel::top("hub update")
                     .show(ui, |ui| hub_update_ui(ui, own, hub.build, env, jobs))
                     .inner;
+                actions.extend(more);
             }
         }
         let more = egui::CentralPanel::default()
@@ -633,6 +658,9 @@ impl eframe::App for HubApp {
         actions.extend(more);
         for action in actions {
             self.execute(action);
+        }
+        if !self.system_frame {
+            window_bar::frame(ui);
         }
         self.maybe_screenshot(&ctx);
     }
@@ -939,6 +967,19 @@ mod tests {
 
         let again = HubApp::new(app.services, egui::Context::default());
         assert_eq!(again.reply.ctx.theme(), egui::Theme::Light);
+    }
+
+    #[test]
+    fn the_chosen_title_bar_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        assert!(!app.system_frame, "the hub draws its own buttons");
+        app.execute(Action::ChangeFrame);
+        assert!(app.system_frame);
+        while !app.services.computer.store().settings().system_frame() {
+            std::thread::yield_now();
+        }
+        assert!(HubApp::new(app.services, egui::Context::default()).system_frame);
     }
 
     #[test]

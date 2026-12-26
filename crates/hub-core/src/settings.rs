@@ -22,6 +22,7 @@ pub struct Settings {
     /// Newest builds from which the user went back to an older one.
     skipped: BTreeMap<&'static str, u64>,
     light: bool,
+    system_frame: bool,
 }
 
 impl Settings {
@@ -85,6 +86,16 @@ impl Settings {
         self.light = light;
     }
 
+    /// Whether the user chose the system's title bar instead of the hub's own window buttons.
+    pub fn system_frame(&self) -> bool {
+        self.system_frame
+    }
+
+    /// Changes between the system's title bar and the hub's own window buttons.
+    pub fn change_frame(&mut self) {
+        self.system_frame = !self.system_frame;
+    }
+
     /// Reads the file's text; entries that make no sense are left out.
     fn parse(text: &str) -> Result<Self, Unreadable> {
         let value: Value = serde_json::from_str(text).map_err(|_| Unreadable::Damaged)?;
@@ -95,6 +106,7 @@ impl Settings {
         }
         let mut settings = Settings {
             light: value["light"] == true,
+            system_frame: value["system_frame"] == true,
             ..Settings::default()
         };
         for id in catalog().iter().map(|a| a.id) {
@@ -147,7 +159,12 @@ impl Settings {
         }
         Some(format!(
             "{:#}\n",
-            json!({ "version": VERSION, "apps": apps, "light": self.light })
+            json!({
+                "version": VERSION,
+                "apps": apps,
+                "light": self.light,
+                "system_frame": self.system_frame,
+            })
         ))
     }
 }
@@ -258,12 +275,14 @@ mod tests {
                 s.set_folder(AppId::Ungine, PathBuf::from("/spiele/Übung"));
                 s.set_record(AppId::Musiton, Some(record(42)));
                 s.set_light(true);
+                s.change_frame();
             })
             .unwrap();
         let again = Store::load(file.clone());
         assert_eq!(again.settings(), store.settings());
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
         assert!(again.settings().light());
+        assert!(again.settings().system_frame());
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();
