@@ -156,7 +156,7 @@ pub fn top_row(ui: &mut Ui, row: Rect) -> Rect {
             full,
             ViewportCommand::Maximized(!maximized),
         ),
-        (Button::Close, "Close", ViewportCommand::Close),
+        (Button::Close, "Close window", ViewportCommand::Close),
     ];
     for (i, (kind, name, command)) in buttons.into_iter().enumerate() {
         let left = split + i as f32 * BUTTON;
@@ -262,7 +262,7 @@ mod tests {
         for (name, command) in [
             ("Minimize", ViewportCommand::Minimized(true)),
             ("Maximize", ViewportCommand::Maximized(true)),
-            ("Close", ViewportCommand::Close),
+            ("Close window", ViewportCommand::Close),
         ] {
             let mut harness = Harness::new_ui(|ui| {
                 let row = ui.max_rect().with_max_y(ui.max_rect().top() + 34.0);

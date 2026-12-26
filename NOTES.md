@@ -73,3 +73,5 @@
 - 2026-12-26: phase 6: news on the cards, desktop messages, removing apps, SysMon's background process no longer blocks its update.
 - 2026-12-26: "Older builds…" added (owner picked it from a list of ideas; the ideas for the other apps went to their sessions). The apps keep their five newest builds, so the hub can go back at most four.
 - 2026-12-26: The owner tried `build-10` on their Linux laptop and reported that everything worked. Windows and Fedora are still untried.
+- 2026-12-26: Window buttons from Musiton (owner: all apps of the suite get them). Copied, not shared as a crate: the apps are separate repositories. "Light look" moved into a "Look" menu, because the top row has to fit into the smallest window (520 points). Tried with a mouse under X11 (openbox) only.
+- 2026-12-26: The lock on the download folder is released explicitly; a program started at the same moment could hold it an instant longer (a test failed now and then).

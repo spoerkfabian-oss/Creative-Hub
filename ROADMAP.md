@@ -58,3 +58,8 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Tried on Linux with a `.deb`: message, removal, SysMon update, going back to an older build
 - [ ] Tried on Windows: message, removal of Musiton and of Ungine (administrator prompt), going back
 - [ ] Tried on Fedora: going back (whether `dnf install` takes an older file)
+
+## Phase 7 – The suite's window buttons
+- [x] Own minimize, full size and close buttons in the top row, as in Musiton; the row moves the window, the edges resize it
+- [x] "Look" > "System title bar" brings the system's title bar back; the choice is kept
+- [ ] Tried on the owner's Linux laptop, on Windows and on Wayland
