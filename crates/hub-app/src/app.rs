@@ -197,8 +197,11 @@ impl HubApp {
                     if e != FetchError::NoRelease && matches!(card.latest, Some(Ok(_))) => {}
                 Msg::Latest(_, latest) => card.latest = Some(latest),
                 Msg::Builds(_, Ok(builds)) => card.builds = Some(builds),
+                // The list was closed meanwhile, or a later question got its answer.
+                Msg::Builds(_, Err(_))
+                    if card.asking != Some(Question::Older) || card.builds.is_some() => {}
                 Msg::Builds(_, Err(e)) => {
-                    card.asking = card.asking.filter(|q| *q != Question::Older);
+                    card.asking = None;
                     card.message = Some(format!("The older builds could not be listed: {e}"));
                 }
                 Msg::JobDone(_, result) => {
@@ -902,6 +905,25 @@ mod tests {
         assert_eq!(store.settings().skipped(id), Some(42));
         app.execute(Action::Update(id));
         assert!(app.job.is_some());
+    }
+
+    #[test]
+    fn only_an_open_list_without_builds_can_fail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let mut fail = |asking, builds: Option<Vec<Release>>| {
+            app.cards[0].asking = asking;
+            app.cards[0].builds = builds;
+            app.cards[0].message = None;
+            let msg = Msg::Builds(AppId::Musiton, Err(FetchError::RateLimited));
+            app.reply.tx.send(msg).unwrap();
+            app.drain();
+            (app.cards[0].asking, app.cards[0].message.is_some())
+        };
+        let older = Some(Question::Older);
+        assert_eq!(fail(older, None), (None, true));
+        assert_eq!(fail(older, Some(Vec::new())), (older, false));
+        assert_eq!(fail(None, None), (None, false));
     }
 
     #[test]

@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use hub_core::catalog::{AppId, AppInfo, Platform};
 use hub_core::command::{linux_package, problem, remove_package, setup, uninstall, CommandLine};
-use hub_core::install::{uninstaller, Fingerprint, InstallKind, Installed, Record};
+use hub_core::install::{
+    correct_build_file, uninstaller, Fingerprint, InstallKind, Installed, Record,
+};
 use hub_core::package::{check_address, unpack, verify, PackageError};
 use hub_core::release::{expected_sha256, Asset, Release};
 use hub_core::running::{blocking, blocking_setup, Process};
@@ -323,6 +325,11 @@ fn install_in(
     work: &Path,
 ) -> Result<(), JobError> {
     let chosen = chosen_folder(computer, app);
+    let program = |i: &Installed| match i {
+        Installed::Installed { dir, .. } => Some(dir.join(app.program(computer.env.platform))),
+        Installed::NotInstalled => None,
+    };
+    let old_program = program(before).and_then(|p| Fingerprint::of(&p));
     let sha256 = checksum(system, app, release, asset, work)?;
     let file = work.join(&asset.name);
     system.download(&asset.url, &file, progress)?;
@@ -360,7 +367,29 @@ fn install_in(
             return Err(JobError::Other(text));
         }
     }
+    let after = computer.detect(app);
+    let new_program = program(&after).and_then(|p| Fingerprint::of(&p));
+    if computer.env.platform == Platform::Windows && new_program != old_program {
+        correct_stale_build(app, before, &after, release);
+    }
     confirm(computer, app, release, chosen.as_deref())
+}
+
+/// An older build may come without a `build.txt`; the one of the newer build then stays in the
+/// folder on Windows and has to be corrected. Call it only if the program file has changed.
+fn correct_stale_build(app: &AppInfo, before: &Installed, after: &Installed, release: &Release) {
+    let build = |i: &Installed| match i {
+        Installed::Installed { build, .. } => *build,
+        Installed::NotInstalled => None,
+    };
+    let (Installed::Installed { dir, .. }, Some(new)) = (after, release.version.build) else {
+        return;
+    };
+    if build(before) == build(after) && build(before) > Some(new) {
+        // If it cannot be written, the job reports that the build did not change.
+        let program = dir.join(app.program(Platform::Windows));
+        let _ = correct_build_file(dir, &program, new);
+    }
 }
 
 /// The Windows folder.
@@ -588,6 +617,37 @@ mod tests {
         assert_eq!(commands[0].raw_arg, None);
         assert_eq!(bench.build(), Some(42));
         assert_eq!(bench.progress.stage(), Stage::Installing);
+    }
+
+    #[test]
+    fn an_older_build_without_a_build_file_is_recognised() {
+        for setup in [false, true] {
+            let bench = Bench::new();
+            bench.put("Musiton.exe", "newer program");
+            bench.put("build.txt", "43");
+            if setup {
+                bench.put("uninstall.exe", "x");
+            }
+            let file = zip_of(&[("Musiton.exe", "older")]);
+            let release = release(&file);
+            let mut fake = Fake {
+                file,
+                code: Some(0),
+                ..Fake::default()
+            };
+            if setup {
+                // A setup that says it worked but changed nothing is still noticed.
+                let error = bench.install(&fake, &release).unwrap_err();
+                assert!(error.contains("build 43 is still"), "{error}");
+                fake.writes = vec![(bench.musiton("Musiton.exe"), "older")];
+            }
+            let again = Bench {
+                progress: Progress::default(),
+                ..bench
+            };
+            again.install(&fake, &release).unwrap();
+            assert_eq!(again.build(), Some(42));
+        }
     }
 
     #[test]

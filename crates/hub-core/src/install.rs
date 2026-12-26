@@ -252,6 +252,16 @@ fn read_build_file(dir: &Path) -> Option<u64> {
     parse_build_file(std::str::from_utf8(&bytes).ok()?)
 }
 
+/// Writes `build` into the `build.txt` of the app in `dir`, if it has one.
+pub fn correct_build_file(dir: &Path, program: &Path, build: u64) -> std::io::Result<()> {
+    let folders = [Some(dir), program.parent()];
+    let mut files = folders.into_iter().flatten().map(|f| f.join(BUILD_FILE));
+    match files.find(|file| file.is_file()) {
+        Some(file) => std::fs::write(file, format!("{build}\n")),
+        None => Ok(()),
+    }
+}
+
 /// The folders searched for `app`, in order; `folder` (chosen by the user) first.
 pub fn candidate_dirs(app: &AppInfo, env: &Env, folder: Option<&Path>) -> Vec<PathBuf> {
     let templates = match env.platform {
