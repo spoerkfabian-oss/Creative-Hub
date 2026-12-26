@@ -56,7 +56,7 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/spoerkfabian-oss/Creative-Hub
 Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1
-Recommends: xdg-desktop-portal, zenity, pkexec | policykit-1
+Recommends: xdg-desktop-portal, zenity, pkexec | policykit-1, libnotify-bin
 Description: Creative Hub - launcher for the Creative suite
  Shows which apps of the suite are installed and which build is the newest, and
  installs, updates and starts them.
@@ -80,7 +80,7 @@ URL:            https://github.com/spoerkfabian-oss/Creative-Hub
 BuildArch:      x86_64
 AutoReqProv:    no
 Requires:       glibc >= 2.35, libgcc, libxkbcommon-x11, libX11, libX11-xcb, libXcursor, libXi, libXrandr, libwayland-client, libwayland-cursor, libwayland-egl, libglvnd-egl, libglvnd-glx
-Recommends:     xdg-desktop-portal, zenity, /usr/bin/pkexec
+Recommends:     xdg-desktop-portal, zenity, /usr/bin/pkexec, libnotify
 
 %description
 Shows which apps of the suite are installed and which build is the newest, and

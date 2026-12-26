@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use hub_core::catalog::AppInfo;
-use hub_core::command::CommandLine;
+use hub_core::catalog::{AppInfo, Platform};
+use hub_core::command::{desktop_message, CommandLine};
 use hub_core::release::Release;
 use hub_core::running::Process;
 
 use crate::computer::Computer;
-use crate::job::{install, Installer, JobError, Progress, System};
+use crate::job::{install, system_root, Installer, JobError, Progress, System};
 
 /// How long the server may stay silent.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -152,6 +152,12 @@ impl Installer for RealSystem {
         // Waited for, so no finished process is left behind.
         std::thread::spawn(move || child.wait());
         Ok(())
+    }
+
+    fn tell(&self, title: &str, text: &str) {
+        let command = desktop_message(Platform::current(), title, text, &system_root());
+        // Without it the user sees the news when they open the window.
+        let _ = self.run(&command);
     }
 }
 

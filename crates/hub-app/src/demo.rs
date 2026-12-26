@@ -62,6 +62,8 @@ impl Installer for DemoInstaller {
     fn start(&self, _program: &Path) -> io::Result<()> {
         Err(io::Error::other("this is only the demo"))
     }
+
+    fn tell(&self, _title: &str, _text: &str) {}
 }
 
 /// The folder "Locate…" gives for `app` in the demo: an old portable copy. The user is not

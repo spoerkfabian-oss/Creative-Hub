@@ -125,6 +125,11 @@ pub fn update_hub(
     });
 }
 
+/// Shows a message on the desktop.
+pub fn tell(installer: Arc<dyn Installer>, title: String, text: &'static str) {
+    std::thread::spawn(move || installer.tell(&title, text));
+}
+
 /// Remembers whether the window of `ctx` has the light look.
 pub fn save_look(computer: Arc<Computer>, ctx: egui::Context) {
     std::thread::spawn(move || {

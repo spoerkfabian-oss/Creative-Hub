@@ -133,6 +133,8 @@ pub trait Installer: Send + Sync {
     ) -> Result<(), JobError>;
     /// Starts the program file `program`.
     fn start(&self, program: &Path) -> std::io::Result<()>;
+    /// Shows a message on the desktop, if the system can.
+    fn tell(&self, title: &str, text: &str);
 }
 
 /// Refuses if `app` runs.
@@ -300,7 +302,7 @@ fn install_in(
 }
 
 /// The Windows folder.
-fn system_root() -> PathBuf {
+pub fn system_root() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from)
 }
 

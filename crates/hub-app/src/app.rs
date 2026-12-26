@@ -1,8 +1,9 @@
 //! The hub window: holds the cards, takes in background results and executes actions.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hub_core::catalog::{catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
@@ -13,12 +14,15 @@ use crate::job::{Installer, Progress, Stage};
 use crate::look;
 use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs};
 use crate::worker::{
-    check_releases, install, locate, refresh, save_look, start, update_hub, FolderPicker, Msg,
-    Reply,
+    check_releases, install, locate, refresh, save_look, start, tell, update_hub, FolderPicker,
+    Msg, Reply,
 };
 
 /// Shown when the window is closed while files are being replaced.
 const NOT_NOW: &str = "Creative Hub can be closed as soon as the installation is finished";
+
+/// What the message about new builds asks for.
+const OPEN_THE_HUB: &str = "Open Creative Hub to update";
 
 /// How often the progress bar moves.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -59,8 +63,14 @@ pub struct HubApp {
     /// The updated hub has started; this one only closes.
     closing: bool,
     notice: Option<String>,
-    /// When to ask for new releases again, on egui's clock.
+    /// When the window opened. egui's own clock stands still while it is minimized.
+    opened: Instant,
+    /// When to ask for new releases again, in seconds since `opened`.
     next_check: f64,
+    /// Answers of the running checks that are still to come.
+    unanswered: usize,
+    /// New builds the user knows of: seen in the window or told on the desktop.
+    known: HashMap<AppId, u64>,
     screenshot: Option<Screenshot>,
 }
 
@@ -107,6 +117,7 @@ impl HubApp {
             services.computer.clone(),
             reply.clone(),
         );
+        let unanswered = services.computer.checked().count();
         HubApp {
             cards: catalog().iter().map(AppCard::checking).collect(),
             own: services
@@ -121,7 +132,10 @@ impl HubApp {
             batch: None,
             closing: false,
             notice: None,
+            opened: Instant::now(),
             next_check: CHECK_INTERVAL,
+            unanswered,
+            known: HashMap::new(),
             screenshot: None,
         }
     }
@@ -147,6 +161,9 @@ impl HubApp {
     /// Puts the background results that arrived into the cards.
     fn drain(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
+            if matches!(msg, Msg::Latest(..)) {
+                self.unanswered = self.unanswered.saturating_sub(1);
+            }
             let id = match &msg {
                 Msg::Local(id, _)
                 | Msg::Latest(id, _)
@@ -304,6 +321,7 @@ impl HubApp {
             card.asking = false;
         }
         self.notice = None;
+        self.unanswered += self.services.computer.checked().count();
         refresh(
             self.services.source.clone(),
             self.services.computer.clone(),
@@ -311,10 +329,37 @@ impl HubApp {
         );
     }
 
-    /// Asks for new releases if the last time is long ago; `now` is egui's clock.
+    /// Tells the user on the desktop about new builds, once all answers are there and unless
+    /// the user has the window in front.
+    fn tell_news(&mut self, ctx: &egui::Context) {
+        if self.unanswered > 0 {
+            return;
+        }
+        let env = &self.services.computer.env;
+        let mut news = Vec::new();
+        for card in self.cards.iter().chain(&self.own) {
+            let Some(build) = card.new_build(env) else {
+                continue;
+            };
+            if self.known.insert(card.info.id, build) != Some(build) {
+                news.push(format!("{} build {build}", card.info.name));
+            }
+        }
+        let in_front = ctx.input(|i| i.raw.focused && i.raw.viewport().minimized != Some(true));
+        if news.is_empty() || in_front {
+            return;
+        }
+        let attention = egui::UserAttentionType::Informational;
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(attention));
+        let title = format!("New: {}", news.join(", "));
+        tell(self.services.installer.clone(), title, OPEN_THE_HUB);
+    }
+
+    /// Asks for new releases if the last time is long ago; `now`: seconds since `opened`.
     fn check_hourly(&mut self, now: f64) {
         if now >= self.next_check {
             self.next_check = now + CHECK_INTERVAL;
+            self.unanswered += self.services.computer.checked().count();
             let services = &self.services;
             check_releases(
                 services.source.clone(),
@@ -382,9 +427,13 @@ impl HubApp {
     }
 
     /// What has to go on even while the window is minimized: taking in results, which starts
-    /// the next waiting update, and guarding against closing.
+    /// the next waiting update, looking for new builds, and guarding against closing.
     fn step(&mut self, ctx: &egui::Context) {
+        let now = self.opened.elapsed().as_secs_f64();
+        self.check_hourly(now);
+        ctx.request_repaint_after(Duration::from_secs_f64((self.next_check - now).max(0.0)));
         self.drain();
+        self.tell_news(ctx);
         self.guard_close(ctx);
     }
 
@@ -462,9 +511,6 @@ impl eframe::App for HubApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let now = ctx.input(|i| i.time);
-        self.check_hourly(now);
-        ctx.request_repaint_after(Duration::from_secs_f64(self.next_check - now));
         if self.job.is_some() {
             ctx.request_repaint_after(PROGRESS_INTERVAL);
         }
@@ -545,6 +591,31 @@ mod tests {
             }
             Err(std::io::Error::other("no"))
         }
+
+        fn tell(&self, _: &str, _: &str) {}
+    }
+
+    /// Hands on what is told on the desktop.
+    struct Teller(mpsc::Sender<String>);
+
+    impl Installer for Teller {
+        fn install(
+            &self,
+            _: &Computer,
+            _: &'static AppInfo,
+            _: &Release,
+            _: &Progress,
+        ) -> Result<(), JobError> {
+            Err(JobError::Cancelled)
+        }
+
+        fn start(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn tell(&self, title: &str, _: &str) {
+            self.0.send(title.to_owned()).unwrap();
+        }
     }
 
     /// A window with one card, Musiton, installed with build 41 while 42 is out.
@@ -568,6 +639,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         app.reply.tx = tx;
         app.rx = rx;
+        app.unanswered = 0;
         app
     }
 
@@ -693,6 +765,34 @@ mod tests {
         while app.cards[0].latest != Some(Err(FetchError::NoRelease)) {
             take_next(&mut app);
         }
+    }
+
+    #[test]
+    fn new_builds_are_told_once_and_only_in_the_background() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let (tx, told) = mpsc::channel();
+        app.services.installer = Arc::new(Teller(tx));
+        let ctx = app.reply.ctx.clone();
+        // Not before every app has answered.
+        app.unanswered = 1;
+        assert!(minimized_round(&mut app, false).is_empty());
+        let answer = |app: &mut HubApp, build| {
+            let latest = Ok(release(Some(build), None));
+            let msg = Msg::Latest(AppId::Musiton, latest);
+            app.reply.tx.send(msg).unwrap();
+        };
+        answer(&mut app, 42);
+        assert_eq!(minimized_round(&mut app, false).len(), 1);
+        assert_eq!(told.recv().unwrap(), "New: Musiton build 42");
+        assert!(minimized_round(&mut app, false).is_empty());
+        // What came while the window was in front is not told later.
+        answer(&mut app, 43);
+        let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.step(ctx));
+        assert!(minimized_round(&mut app, false).is_empty());
+        answer(&mut app, 44);
+        minimized_round(&mut app, false);
+        assert_eq!(told.recv().unwrap(), "New: Musiton build 44");
     }
 
     #[test]

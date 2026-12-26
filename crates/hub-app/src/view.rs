@@ -115,6 +115,12 @@ impl AppCard {
         self.wants_update() && self.fitting_asset(env).is_some()
     }
 
+    /// The newest build if it is surely newer than the installed one and can be installed.
+    pub fn new_build(&self, env: &Env) -> Option<u64> {
+        let newer = self.status() == Some(Status::UpdateAvailable) && self.can_update(env);
+        self.release()?.version.build.filter(|_| newer)
+    }
+
     /// The chosen folder whose files the hub may replace only after asking (`None` = no need
     /// to ask).
     pub fn folder_to_ask_for(&self) -> Option<&Path> {
@@ -131,9 +137,7 @@ impl AppCard {
     /// Whether "Update all" updates this app: only to a build that is surely newer, and never
     /// where the user has to be asked first.
     pub fn in_update_all(&self, env: &Env) -> bool {
-        self.status() == Some(Status::UpdateAvailable)
-            && self.can_update(env)
-            && self.folder_to_ask_for().is_none()
+        self.new_build(env).is_some() && self.folder_to_ask_for().is_none()
     }
 }
 
