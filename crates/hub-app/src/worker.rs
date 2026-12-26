@@ -19,7 +19,7 @@ pub enum Msg {
     Local(AppId, Installed),
     /// The newest release of an app.
     Latest(AppId, Result<Release, FetchError>),
-    /// An install or update ended.
+    /// An install, update or removal ended.
     JobDone(AppId, Result<(), JobError>),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
@@ -89,6 +89,20 @@ pub fn install(
             let _ = computer.store().change(|s| s.agree_to_folder(app.id, &dir));
         }
         let result = installer.install(&computer, app, &release, &progress);
+        reply.send(Msg::Local(app.id, computer.detect(app)));
+        reply.send(Msg::JobDone(app.id, result));
+    });
+}
+
+/// Removes `app`.
+pub fn remove(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let result = installer.remove(&computer, app);
         reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::JobDone(app.id, result));
     });

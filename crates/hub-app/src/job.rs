@@ -1,11 +1,11 @@
-//! Installing or updating one app: download, check, install, look at the result.
+//! Installing, updating or removing one app: download, check, install, look at the result.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use hub_core::catalog::{AppId, AppInfo, Platform};
-use hub_core::command::{linux_package, problem, setup, CommandLine};
-use hub_core::install::{Fingerprint, InstallKind, Installed, Record};
+use hub_core::command::{linux_package, problem, remove_package, setup, uninstall, CommandLine};
+use hub_core::install::{uninstaller, Fingerprint, InstallKind, Installed, Record};
 use hub_core::package::{check_address, unpack, verify, PackageError};
 use hub_core::release::{expected_sha256, Asset, Release};
 use hub_core::running::{blocking, blocking_setup, Process};
@@ -38,6 +38,8 @@ pub enum Stage {
     Downloading,
     /// Installing; must not be interrupted.
     Installing,
+    /// Removing; must not be interrupted.
+    Removing,
 }
 
 /// How far a job is, shared between its worker and the window.
@@ -45,7 +47,7 @@ pub enum Stage {
 pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
-    /// 0 = downloading, 1 = cancelled, 2 = installing. One value, so that a job is either
+    /// 0 = downloading, 1 = cancelled, 2 = installing, 3 = removing. One value, so that a job is either
     /// cancelled or installs, never both.
     state: AtomicU8,
     /// The job needs the user's answer to a system prompt.
@@ -55,8 +57,18 @@ pub struct Progress {
 const DOWNLOADING: u8 = 0;
 const CANCELLED: u8 = 1;
 const INSTALLING: u8 = 2;
+const REMOVING: u8 = 3;
 
 impl Progress {
+    /// The progress of a removal, for which the system asks the user for permission.
+    pub fn removal() -> Self {
+        Progress {
+            state: REMOVING.into(),
+            prompt: true.into(),
+            ..Progress::default()
+        }
+    }
+
     /// Notes how many bytes have arrived, of how many (0 = unknown).
     pub fn set(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
@@ -75,6 +87,7 @@ impl Progress {
     pub fn stage(&self) -> Stage {
         match self.state.load(Ordering::SeqCst) {
             INSTALLING => Stage::Installing,
+            REMOVING => Stage::Removing,
             _ => Stage::Downloading,
         }
     }
@@ -131,6 +144,8 @@ pub trait Installer: Send + Sync {
         release: &Release,
         progress: &Progress,
     ) -> Result<(), JobError>;
+    /// Removes `app`; the user's own files stay.
+    fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError>;
     /// Starts the program file `program`.
     fn start(&self, program: &Path) -> std::io::Result<()>;
     /// Shows a message on the desktop, if the system can.
@@ -238,6 +253,53 @@ pub fn install(
     // Leftovers are cleared by the next job of this app.
     let _ = clear(&dir);
     result
+}
+
+/// Removes `app` with its own uninstaller or the package manager. The user's own files stay,
+/// also those in the install folder.
+pub fn remove(
+    system: &dyn System,
+    computer: &Computer,
+    app: &'static AppInfo,
+) -> Result<(), JobError> {
+    let before = computer.detect(app);
+    let Installed::Installed { dir, kind, .. } = &before else {
+        return Err(JobError::Other(
+            "The app is not installed any more".to_owned(),
+        ));
+    };
+    let root = system_root();
+    let uninstaller = uninstaller(dir);
+    let command = match (kind, &uninstaller) {
+        (InstallKind::Setup, Some(file)) => Some(uninstall(app.setup_kind, file, dir, &root)),
+        (InstallKind::LinuxPackage(system), _) => remove_package(*system, app.linux_package),
+        _ => None,
+    }
+    .ok_or_else(|| JobError::Other("The hub cannot remove this kind of install".to_owned()))?;
+    let (_, _lock) = computer.lock_work_dir()?.ok_or_else(|| {
+        JobError::Other("Another Creative Hub is installing something; please wait".to_owned())
+    })?;
+    check_closed(system, computer, app, &before)?;
+    let code = system
+        .run(&command)
+        .map_err(|e| JobError::Other(format!("The removal could not be started: {e}")))?;
+    if let Some(text) = problem(computer.env.platform == Platform::Linux, code) {
+        return Err(JobError::Other(text));
+    }
+    if dir.join(app.program(computer.env.platform)).exists() {
+        return Err(JobError::Other(
+            "The uninstaller finished, but the app is still there".to_owned(),
+        ));
+    }
+    if let Some(file) = uninstaller {
+        // It could not remove itself. In a folder of the system it stays behind, harmless. The
+        // folder goes only if it is empty.
+        let _ = std::fs::remove_file(file);
+        let _ = std::fs::remove_dir(dir);
+    }
+    // Not saved does no harm: the note counts only for the very same program file.
+    let _ = computer.store().change(|s| s.set_record(app.id, None));
+    Ok(())
 }
 
 /// Removes the folder `dir` with everything in it, if it exists.
@@ -372,6 +434,8 @@ mod tests {
         running: Mutex<Vec<Vec<Process>>>,
         /// Files a setup writes.
         writes: Vec<(PathBuf, &'static str)>,
+        /// Files an uninstaller deletes.
+        deletes: Vec<PathBuf>,
         code: Option<i32>,
         cancel: bool,
         commands: Mutex<Vec<CommandLine>>,
@@ -401,6 +465,9 @@ mod tests {
             for (file, content) in &self.writes {
                 std::fs::create_dir_all(file.parent().unwrap())?;
                 std::fs::write(file, content)?;
+            }
+            for file in &self.deletes {
+                std::fs::remove_file(file)?;
             }
             Ok(self.code)
         }
@@ -521,6 +588,56 @@ mod tests {
         assert_eq!(commands[0].raw_arg, None);
         assert_eq!(bench.build(), Some(42));
         assert_eq!(bench.progress.stage(), Stage::Installing);
+    }
+
+    #[test]
+    fn a_removal_leaves_only_the_users_files() {
+        for song in [None, Some("song.musiton")] {
+            let bench = Bench::new();
+            let files = ["Musiton.exe", "uninstall.exe"].into_iter().chain(song);
+            files.for_each(|file| bench.put(file, "x"));
+            let fake = Fake {
+                deletes: vec![bench.musiton("Musiton.exe")],
+                code: Some(0),
+                ..Fake::default()
+            };
+            let musiton = app(AppId::Musiton).unwrap();
+            remove(&fake, &bench.computer, musiton).unwrap();
+            assert_eq!(bench.computer.detect(musiton), Installed::NotInstalled);
+            assert!(!bench.musiton("uninstall.exe").exists());
+            let dir = bench.musiton("");
+            assert_eq!(dir.exists(), song.is_some());
+            assert!(song.is_none_or(|song| dir.join(song).is_file()));
+        }
+    }
+
+    #[test]
+    fn a_removal_that_may_not_or_does_not_happen_changes_nothing() {
+        let bench = Bench::new();
+        let musiton = app(AppId::Musiton).unwrap();
+        let attempt = |fake: &Fake| {
+            let result = remove(fake, &bench.computer, musiton);
+            let ran = !fake.commands.lock().unwrap().is_empty();
+            (result.unwrap_err().to_string(), ran)
+        };
+        bench.put("Musiton.exe", "x");
+        // A portable copy has no uninstaller, and the user's files may lie in it.
+        let (text, ran) = attempt(&Fake::default());
+        assert!(text.contains("cannot remove") && !ran, "{text}");
+        bench.put("uninstall.exe", "x");
+        let (text, ran) = attempt(&Fake {
+            running: Mutex::new(vec![running(bench.musiton("Musiton.exe"))]),
+            ..Fake::default()
+        });
+        assert!(text.contains("close Musiton.exe") && !ran, "{text}");
+        for (code, says) in [(Some(2), "code 2"), (Some(0), "still there")] {
+            let (text, ran) = attempt(&Fake {
+                code,
+                ..Fake::default()
+            });
+            assert!(text.contains(says) && ran, "{text}");
+        }
+        assert!(bench.musiton("uninstall.exe").exists());
     }
 
     #[test]

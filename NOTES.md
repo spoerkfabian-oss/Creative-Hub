@@ -33,6 +33,10 @@
 - Facts of Ungine, Musiton, Ambiton and Soundify were read from their release workflows on 2026-12-23. Ungine's program is `bin/UngineEditor`, its setup needs the administrator; Soundify's `.deb` installs to `/usr/bin`.
 - SysMon's facts were checked against the files of its first release (`build-1`) on 2026-12-24. It is for Linux only and has no `.rpm`, so on Windows and Fedora its card says that there is no download. Package and folder are `sysmon-desktop`, because Microsoft has a `sysmon` for Linux.
 - Timesaver's facts were checked against the files of its first release (`build-4`) on 2026-12-23. Its folder also holds the command line tool `trace-app`; if that runs, it blocks an update too.
+- What is new comes from the text of the release, at most six lines, without commit prefixes, merge lines and download lists. The apps put the first line of their commit or the title of the merged pull request there; the hub's own releases do the same. SysMon's releases carry a fixed text, which is not shown.
+- Desktop messages go through `notify-send` (Linux) and a toast by PowerShell (Windows, untested; only with the setup's Start menu entry, so a portable copy only flashes in the task bar). They need the hub to be open; it does not run in the background.
+- egui's clock stands still while the window is minimized, so the hourly check has its own.
+- Only setup and package installs can be removed. Uninstallers run with `/S _?=<folder>`, so the hub can wait for them; they then cannot delete themselves, which the hub does. In `Program Files` (Ungine) `Uninstall.exe` stays behind, harmless.
 - Setups run without questions: cargo-packager with `/P`, Ungine with `/S` through PowerShell (administrator prompt). `/D=` names the present folder on updates.
 - No checksum (neither GitHub's digest nor a checksum list) = no installation.
 - The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install. The same holds for helper programs such as `trace-app.exe` (`helpers_windows` in the catalog): their files are locked while they run. `ffmpeg.exe` and `musiton-mcp.exe` do not count: other programs and Claude's plugin run copies of their own.
@@ -62,3 +66,4 @@
 - 2026-12-24: SysMon can be installed and updated (`.deb`).
 - 2026-12-24: new look like Musiton's, dark and light; the button of a missing app is now called "Download & install".
 - 2026-12-24: Knowlify can be installed and updated; the blue buttons react to the mouse and the Tab key.
+- 2026-12-26: phase 6: news on the cards, desktop messages, removing apps, SysMon's background process no longer blocks its update.

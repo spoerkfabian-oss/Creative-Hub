@@ -8,6 +8,7 @@
 | 3 | Update all | done |
 | 4 | Hub self-updater | built, trial on Windows and Fedora open |
 | 5 | Installer workflows | done |
+| 6 | News, desktop messages, removing apps | built, trial on real computers open |
 
 A phase starts only when every box of the phase before it is ticked. (Phase 3 was started before
 the trial of phase 2 on real computers, at the owner's request.)
@@ -46,3 +47,11 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] `CreativeHub-setup.exe`, `CreativeHub-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; `build.txt` next to the program
 - [x] Published as `build-<n>` only when all tests pass and every package was built and installed once
 - [x] First release published (`build-2`, 2026-12-23)
+
+## Phase 6 – News, desktop messages, removing apps
+- [x] A card with an update says what is new in the newer build
+- [x] New builds are reported on the desktop while the window is not in front or minimized, each once
+- [x] "Remove…" asks first, never touches a running app, and leaves the user's own files
+- [x] SysMon can be updated while only its background process runs
+- [ ] Tried on Linux with a `.deb`: message, removal, SysMon update
+- [ ] Tried on Windows: message, removal of Musiton and of Ungine (administrator prompt)
