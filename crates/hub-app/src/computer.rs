@@ -163,6 +163,14 @@ impl Computer {
         Ok(file.try_lock().is_ok().then(|| (dir, WorkLock(file))))
     }
 
+    /// The private file for what `app` writes when the hub starts it (`None` if there is no
+    /// place for it).
+    pub fn output_file(&self, app: AppId) -> Option<PathBuf> {
+        let dir = self.work.as_ref()?;
+        make_private_dir(dir).ok()?;
+        Some(dir.join(format!("output-{}.txt", app.key())))
+    }
+
     /// Undoes file exchanges that were stopped midway, unless another hub is at work.
     pub fn recover(&self) {
         // Only portable installs on Windows are exchanged file by file.

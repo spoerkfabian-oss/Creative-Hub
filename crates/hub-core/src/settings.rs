@@ -21,6 +21,8 @@ pub struct Settings {
     records: BTreeMap<&'static str, Record>,
     /// Newest builds from which the user went back to an older one.
     skipped: BTreeMap<&'static str, u64>,
+    /// Apps that are updated without a click.
+    auto: BTreeSet<&'static str>,
     light: bool,
     system_frame: bool,
 }
@@ -76,6 +78,18 @@ impl Settings {
         self.skipped.insert(id.key(), build);
     }
 
+    /// Whether `id` is updated without a click.
+    pub fn auto(&self, id: AppId) -> bool {
+        self.auto.contains(id.key())
+    }
+
+    /// Changes whether `id` is updated without a click.
+    pub fn change_auto(&mut self, id: AppId) {
+        if !self.auto.remove(id.key()) {
+            self.auto.insert(id.key());
+        }
+    }
+
     /// Whether the user chose the light look instead of the dark one.
     pub fn light(&self) -> bool {
         self.light
@@ -117,6 +131,9 @@ impl Settings {
                     settings.agree_to_folder(id, Path::new(folder));
                 }
             }
+            if app["auto"] == true {
+                settings.auto.insert(id.key());
+            }
             if let Some(build) = app["skipped"].as_u64() {
                 settings.skip(id, build);
             }
@@ -149,6 +166,9 @@ impl Settings {
                     "modified": r.program.modified,
                 });
                 app.insert("installed".to_owned(), installed);
+            }
+            if self.auto(id) {
+                app.insert("auto".to_owned(), json!(true));
             }
             if let Some(build) = self.skipped(id) {
                 app.insert("skipped".to_owned(), json!(build));
@@ -276,6 +296,7 @@ mod tests {
                 s.set_record(AppId::Musiton, Some(record(42)));
                 s.set_light(true);
                 s.change_frame();
+                s.change_auto(AppId::Musiton);
             })
             .unwrap();
         let again = Store::load(file.clone());
@@ -283,6 +304,7 @@ mod tests {
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
         assert!(again.settings().light());
         assert!(again.settings().system_frame());
+        assert!(again.settings().auto(AppId::Musiton));
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();

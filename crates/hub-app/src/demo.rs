@@ -78,6 +78,14 @@ impl Installer for DemoInstaller {
         Err(io::Error::other("this is only the demo"))
     }
 
+    fn run_app(&self, program: &Path, _output: Option<&Path>) -> io::Result<bool> {
+        self.start(program).map(|()| true)
+    }
+
+    fn system_name(&self) -> String {
+        "made up for the demo".to_owned()
+    }
+
     fn closed(&self, _computer: &Computer, _app: &AppInfo) -> bool {
         true
     }

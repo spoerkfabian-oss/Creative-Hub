@@ -70,11 +70,16 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] A card shows what is new in every missed build, not only in the newest
 - [x] An update waits until the app is closed, then starts by itself
 - [x] "Install several…": tick apps, they are installed one after the other
-- [ ] "Report a problem": app, build, system and error text, ready to paste
+- [x] "Report a problem": app, build, system and error text, ready to paste
 - [ ] Back up and restore the projects and settings of all apps, on request before every update
 - [ ] Recently used projects of all apps, opened in the right app (every app writes a list: contract first)
 - [ ] One look for the whole suite, chosen in the hub (contract first)
+- [x] "Update automatically", chosen per app
+- [ ] Project folders: a game, its songs and notes together, opened with one click
+- [ ] Run in the background: start with the computer, sit beside the clock, report new builds without a window
+- [ ] Hand sounds over: "Send to Musiton" in Ambiton and Soundify (contract first; built in those apps)
+- [ ] Moving to another computer: restore the backup with all apps, projects and settings
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
-- [ ] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app
+- [ ] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts
 - [ ] More and finer settings on one page, e.g. how often to look for builds, desktop messages on or off and per app, size of the text, which apps are shown

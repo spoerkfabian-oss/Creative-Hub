@@ -86,5 +86,9 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     memory only: closing the hub forgets it.
 17. When an update skips builds, the list of builds is asked for once per newest build, so that the
     card also shows what was new in the missed ones. A full check costs at most two requests per app.
-18. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+18. "Start" keeps what the app writes to its error output in the private download folder
+    (`output-<app>.txt`, replaced at every start). A problem report is built from it on a worker
+    (`hub_core::report`), with the home folder shown as `~`. Nothing is sent.
+19. Automatic updates go through the normal batch; each build is tried only once per run of the hub.
+20. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

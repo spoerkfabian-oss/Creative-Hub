@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use hub_core::catalog::{AppInfo, Platform};
@@ -122,6 +122,25 @@ impl System for RealSystem {
     }
 }
 
+/// Starts the program file `program`; its messages about problems go to `output`.
+fn launch(program: &Path, output: Stdio) -> std::io::Result<Child> {
+    let mut run = Command::new(program);
+    run.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(output);
+    #[cfg(windows)]
+    if let Some(dir) = program.parent() {
+        run.current_dir(dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Closing the terminal the hub was started from does not close the app.
+        run.process_group(0);
+    }
+    run.spawn()
+}
+
 impl Installer for RealSystem {
     fn install(
         &self,
@@ -142,24 +161,26 @@ impl Installer for RealSystem {
     }
 
     fn start(&self, program: &Path) -> std::io::Result<()> {
-        let mut run = Command::new(program);
-        run.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        if let Some(dir) = program.parent() {
-            run.current_dir(dir);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            // Closing the terminal the hub was started from does not close the app.
-            run.process_group(0);
-        }
-        let mut child = run.spawn()?;
+        let mut child = launch(program, Stdio::null())?;
         // Waited for, so no finished process is left behind.
         std::thread::spawn(move || child.wait());
         Ok(())
+    }
+
+    fn run_app(&self, program: &Path, output: Option<&Path>) -> std::io::Result<bool> {
+        // A file and not a pipe: the app may outlive the hub. Without it only the report of a
+        // problem says less.
+        let file = output.and_then(|file| std::fs::File::create(file).ok());
+        let output = file.map_or_else(Stdio::null, Stdio::from);
+        Ok(launch(program, output)?.wait()?.success())
+    }
+
+    fn system_name(&self) -> String {
+        let name = sysinfo::System::long_os_version().unwrap_or_else(|_| "unknown".to_owned());
+        match std::env::var("XDG_SESSION_TYPE") {
+            Ok(session) => format!("{name}, {session}"),
+            Err(_) => name,
+        }
     }
 
     fn tell(&self, title: &str, text: &str) {
@@ -207,5 +228,36 @@ mod tests {
             env: vec![("HUB_CODE", "126".into())],
         };
         assert_eq!(RealSystem::default().run(&command).unwrap(), Some(126));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_last_words_of_an_app_are_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let output = tmp.path().join("output.txt");
+        for (code, well) in [(0, true), (3, false)] {
+            let program = tmp.path().join(format!("app{code}"));
+            std::fs::write(
+                &program,
+                format!("#!/bin/sh\necho oh {code} >&2\nexit {code}\n"),
+            )
+            .unwrap();
+            let mode = std::fs::Permissions::from_mode(0o700);
+            std::fs::set_permissions(&program, mode).unwrap();
+            // Another test may be starting a program and still hold the new file open.
+            let ended = loop {
+                match RealSystem::default().run_app(&program, Some(&output)) {
+                    Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                    ended => break ended.unwrap(),
+                }
+            };
+            assert_eq!(ended, well);
+            assert_eq!(
+                std::fs::read_to_string(&output).unwrap(),
+                format!("oh {code}\n")
+            );
+        }
+        assert!(!RealSystem::default().system_name().is_empty());
     }
 }

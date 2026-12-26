@@ -7,6 +7,7 @@ use std::sync::{mpsc::Sender, Arc};
 use hub_core::catalog::{AppId, AppInfo, HUB};
 use hub_core::install::Installed;
 use hub_core::release::Release;
+use hub_core::report::{report, Facts};
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
@@ -25,6 +26,8 @@ pub enum Msg {
     JobDone(AppId, Result<(), JobError>),
     /// Whether an app whose update waits for that is closed now.
     Closed(AppId, bool),
+    /// The report of a problem with an app.
+    Report(AppId, String),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
     /// Something else did not work; shown on the app's card.
@@ -199,16 +202,70 @@ pub fn save_frame(computer: Arc<Computer>) {
     });
 }
 
-/// Starts the program file `program` of the app `id`.
-pub fn start(installer: Arc<dyn Installer>, id: AppId, program: PathBuf, reply: Reply) {
+/// Remembers that the user changed whether `id` is updated automatically.
+pub fn save_auto(computer: Arc<Computer>, id: AppId) {
     std::thread::spawn(move || {
-        if let Err(e) = installer.start(&program) {
-            reply.send(Msg::Problem(
-                id,
-                format!("The app could not be started: {e}"),
-            ));
-        }
+        // Not saved means only that the hub starts with the former choice.
+        let _ = computer.store().change(|s| s.change_auto(id));
     });
+}
+
+/// Starts the program file `program` of `app` and reports if it ends with an error.
+pub fn start(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    program: PathBuf,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let output = computer.output_file(app.id);
+        let problem = match installer.run_app(&program, output.as_deref()) {
+            Ok(true) => return,
+            Ok(false) => format!("{} ended with an error", app.name),
+            Err(e) => format!("The app could not be started: {e}"),
+        };
+        reply.send(Msg::Problem(app.id, problem));
+    });
+}
+
+/// Puts together the report of a problem with `app`; `newest` and `message`: what its card says.
+pub fn write_report(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    newest: Option<String>,
+    message: Option<String>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let output = computer.output_file(app.id);
+        let output = output.and_then(|file| end_of(&file).ok());
+        let home = std::env::home_dir();
+        let text = report(&Facts {
+            app,
+            installed: &computer.detect(app),
+            newest: newest.as_deref(),
+            hub: computer.hub.as_ref().map(|h| h.build),
+            system: &installer.system_name(),
+            message: message.as_deref(),
+            output: &output.unwrap_or_default(),
+            home: home.as_deref().and_then(Path::to_str),
+        });
+        reply.send(Msg::Report(app.id, text));
+    });
+}
+
+/// The end of a file that may be long.
+fn end_of(file: &Path) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const MOST: u64 = 16_000;
+    let mut file = std::fs::File::open(file)?;
+    let start = file.metadata()?.len().saturating_sub(MOST);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(MOST).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Lets the user choose the folder `app` is installed in, and remembers it.

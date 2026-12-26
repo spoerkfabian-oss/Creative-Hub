@@ -9,7 +9,7 @@ use hub_core::source::FetchError;
 use hub_core::status::{compare, pick_asset, Status};
 
 use crate::icons;
-use crate::job::Stage;
+use crate::job::{JobError, Stage};
 use crate::look;
 use crate::window_bar;
 
@@ -53,6 +53,12 @@ pub enum Action {
     InstallOlder(AppId, u64),
     /// Show all versions of the app on GitHub.
     ShowVersions(AppId),
+    /// Show the report of a problem with the app.
+    ShowReport(AppId),
+    /// Copy that report.
+    CopyReport(AppId),
+    /// Change whether the app is updated without a click.
+    ChangeAuto(AppId),
     /// Let the user choose several apps to install.
     ChooseApps,
     /// Choose the app, or not any more.
@@ -78,6 +84,8 @@ pub enum Question {
     Remove,
     /// Which older build is to be installed.
     Older,
+    /// Whether the report of a problem is to be copied.
+    Report,
 }
 
 /// One card's data.
@@ -99,6 +107,10 @@ pub struct AppCard {
     pub skipped: Option<u64>,
     /// The program that has to be closed before the hub can install; it waits for that.
     pub closing: Option<String>,
+    /// The report of a problem (`None` = still being put together).
+    pub report: Option<String>,
+    /// The app is updated without a click.
+    pub auto: bool,
 }
 
 /// The running install, update or removal; there is at most one.
@@ -126,6 +138,8 @@ impl AppCard {
             builds: None,
             skipped: None,
             closing: None,
+            report: None,
+            auto: false,
         }
     }
 
@@ -507,11 +521,12 @@ fn card_text_ui(
     let question = card.asking.filter(|_| free);
     let remove = question == Some(Question::Remove) && card.can_remove();
     let older = question == Some(Question::Older) && card.can_go_back();
+    let report = question == Some(Question::Report);
     let replace = question == Some(Question::Replace) && card.can_update(env);
     let replace = card.folder_to_ask_for().filter(|_| replace);
     ui.horizontal(|ui| {
         ui.label(look::title(card.info.name));
-        if free && !remove && !older && replace.is_none() {
+        if free && !remove && !older && !report && replace.is_none() {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| match jobs.chosen {
                 Some(chosen) if card.can_install(env) => {
@@ -533,6 +548,10 @@ fn card_text_ui(
             ui.separator();
             ui.label(status_text(status));
         }
+        if card.auto {
+            ui.separator();
+            ui.weak("Updates by itself");
+        }
     });
     if remove {
         ui.label(format!(
@@ -541,6 +560,10 @@ fn card_text_ui(
         ));
         let yes = ("Yes, remove it", Action::ConfirmRemove(id));
         ui.horizontal(|ui| question_ui(ui, id, busy, yes, "Keep it", actions));
+        return;
+    }
+    if report {
+        report_ui(ui, card, actions);
         return;
     }
     if older {
@@ -585,8 +608,39 @@ fn card_text_ui(
         ui.weak(hint);
     }
     if let Some(message) = &card.message {
-        ui.colored_label(ui.visuals().warn_fg_color, message);
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, message);
+            // Nothing to report about what the user stopped.
+            if *message != JobError::Cancelled.to_string() && ui.button("Report…").clicked() {
+                actions.push(Action::ShowReport(id));
+            }
+        });
     }
+}
+
+/// The report of a problem, to be read before it is copied.
+fn report_ui(ui: &mut egui::Ui, card: &AppCard, actions: &mut Vec<Action>) {
+    let id = card.info.id;
+    match &card.report {
+        Some(text) => {
+            ui.label("Copy this and paste it into the chat with Claude:");
+            egui::ScrollArea::vertical()
+                .id_salt("report")
+                .max_height(180.0)
+                .show(ui, |ui| ui.weak(text));
+        }
+        None => {
+            ui.spinner();
+        }
+    }
+    ui.horizontal(|ui| {
+        if look::main_button(ui, card.report.is_some(), "Copy").clicked() {
+            actions.push(Action::CopyReport(id));
+        }
+        if ui.button("Close").clicked() {
+            actions.push(Action::Decline(id));
+        }
+    });
 }
 
 /// The older builds to choose from; `busy`: another app is being installed.
@@ -739,7 +793,18 @@ fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
             "Older builds…",
             Action::ShowOlder(id),
         ),
+        (
+            card.can_go_back(),
+            true,
+            if card.auto {
+                "Do not update automatically"
+            } else {
+                "Update automatically"
+            },
+            Action::ChangeAuto(id),
+        ),
         (true, true, "All versions", Action::ShowVersions(id)),
+        (true, true, "Report a problem…", Action::ShowReport(id)),
         (card.can_remove(), !busy, "Remove…", Action::Remove(id)),
     ];
     for (shown, enabled, text, action) in entries {
@@ -884,6 +949,8 @@ pub(crate) mod tests {
             builds: None,
             skipped: None,
             closing: None,
+            report: None,
+            auto: false,
         }
     }
 
@@ -920,6 +987,8 @@ pub(crate) mod tests {
                 "Locate…",
                 "Older builds…",
                 "All versions",
+                "Update automatically",
+                "Report a problem…",
                 "Remove…",
             ]
             .contains(&label)
@@ -1035,6 +1104,35 @@ pub(crate) mod tests {
         let harness = run(vec![card], Some("Cancel"));
         harness.get_by_label("Goes on as soon as you close Musiton.exe; keep Creative Hub open");
         assert_eq!(harness.state(), &vec![Action::Cancel(AppId::Musiton)]);
+    }
+
+    #[test]
+    fn a_problem_can_be_reported() {
+        let id = AppId::Musiton;
+        let mut card = card(Some(portable(Some(42))), Some(Ok(release(Some(42), None))));
+        let harness = run(vec![card.clone()], Some("Report a problem…"));
+        assert_eq!(harness.state(), &vec![Action::ShowReport(id)]);
+        card.message = Some("Musiton ended with an error".to_owned());
+        let harness = run(vec![card.clone()], Some("Report…"));
+        assert_eq!(harness.state(), &vec![Action::ShowReport(id)]);
+        card.message = Some("Cancelled".to_owned());
+        assert!(run(vec![card.clone()], None)
+            .query_by_label("Report…")
+            .is_none());
+        card.asking = Some(Question::Report);
+        card.report = Some("Problem with Musiton".to_owned());
+        let harness = run(vec![card], Some("Copy"));
+        harness.get_by_label("Problem with Musiton");
+        assert_eq!(harness.state(), &vec![Action::CopyReport(id)]);
+    }
+
+    #[test]
+    fn automatic_updates_are_chosen_per_app() {
+        let mut card = card(Some(portable(Some(42))), Some(Ok(release(Some(42), None))));
+        let harness = run(vec![card.clone()], Some("Update automatically"));
+        assert_eq!(harness.state(), &vec![Action::ChangeAuto(AppId::Musiton)]);
+        card.auto = true;
+        run(vec![card], None).get_by_label("Updates by itself");
     }
 
     #[test]

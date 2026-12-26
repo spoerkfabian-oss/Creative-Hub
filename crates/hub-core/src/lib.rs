@@ -7,6 +7,7 @@ pub mod command;
 pub mod install;
 pub mod package;
 pub mod release;
+pub mod report;
 pub mod running;
 pub mod settings;
 pub mod source;

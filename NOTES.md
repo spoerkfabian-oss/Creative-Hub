@@ -77,3 +77,4 @@
 - 2026-12-26: The lock on the download folder is released explicitly; a program started at the same moment could hold it an instant longer (a test failed now and then).
 - 2026-12-26: The owner tried `build-11` on their Linux laptop (window buttons) and reported that everything worked. The laptop runs Wayland, which the hub uses directly.
 - 2026-12-26: Phase 8 begun: missed builds, waiting for a closed app, installing several apps. A waiting update is not saved: an update that starts days later without a click would surprise. Quick start by typing was not picked.
+- 2026-12-26: Problem reports and automatic updates. The error output goes into a file, not a pipe: an app that outlives the hub would crash when it writes into a closed pipe. Picked too: project folders, background, handing sounds over, short guides, moving; the idea pad and the disk space view were not picked.

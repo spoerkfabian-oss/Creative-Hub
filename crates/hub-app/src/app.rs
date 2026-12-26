@@ -18,8 +18,9 @@ use crate::view::{
 };
 use crate::window_bar;
 use crate::worker::{
-    check_releases, install, list_builds, locate, look_closed, refresh, remove, save_frame,
-    save_look, start, tell, update_hub, Decision, FolderPicker, Msg, Reply,
+    check_releases, install, list_builds, locate, look_closed, refresh, remove, save_auto,
+    save_frame, save_look, start, tell, update_hub, write_report, Decision, FolderPicker, Msg,
+    Reply,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -77,6 +78,8 @@ pub struct HubApp {
     chosen: Option<Vec<AppId>>,
     /// The newest builds for which the missed ones were asked for.
     listed: HashMap<AppId, u64>,
+    /// Builds that were installed, or tried, without a click: each only once.
+    tried: HashMap<AppId, u64>,
     /// The updated hub has started; this one only closes.
     closing: bool,
     notice: Option<String>,
@@ -150,7 +153,9 @@ impl HubApp {
         );
         let mut cards: Vec<_> = catalog().iter().map(AppCard::checking).collect();
         for card in &mut cards {
-            card.skipped = services.computer.store().settings().skipped(card.info.id);
+            let store = services.computer.store();
+            card.skipped = store.settings().skipped(card.info.id);
+            card.auto = store.settings().auto(card.info.id);
         }
         let system_frame = services.computer.store().settings().system_frame();
         let unanswered = services.computer.checked().count();
@@ -171,6 +176,7 @@ impl HubApp {
             next_look: 0.0,
             chosen: None,
             listed: HashMap::new(),
+            tried: HashMap::new(),
             closing: false,
             notice: None,
             opened: Instant::now(),
@@ -212,6 +218,7 @@ impl HubApp {
                 | Msg::Builds(id, _)
                 | Msg::JobDone(id, _)
                 | Msg::Closed(id, _)
+                | Msg::Report(id, _)
                 | Msg::Problem(id, _) => *id,
                 Msg::HubUpdated => AppId::Hub,
             };
@@ -266,6 +273,7 @@ impl HubApp {
                     }
                     self.job_ended(updated);
                 }
+                Msg::Report(_, text) => card.report = Some(text),
                 Msg::Closed(_, closed) => {
                     if closed && self.job.is_none() {
                         self.go_on(id);
@@ -426,6 +434,23 @@ impl HubApp {
                 }
             }
             Action::UpdateAll => self.update_all(),
+            Action::ShowReport(id) => self.show_report(id),
+            Action::CopyReport(id) => {
+                let report = self.card(id).and_then(|card| {
+                    card.asking = None;
+                    card.report.take()
+                });
+                if let Some(text) = report {
+                    self.reply.ctx.copy_text(text);
+                    self.notice = Some("Copied: paste it into the chat with Claude".to_owned());
+                }
+            }
+            Action::ChangeAuto(id) => {
+                if let Some(card) = self.card(id) {
+                    card.auto = !card.auto;
+                    save_auto(self.services.computer.clone(), id);
+                }
+            }
             Action::ChooseApps => {
                 let env = &self.services.computer.env;
                 let apps = self.cards.iter().filter(|c| c.can_install(env));
@@ -488,7 +513,8 @@ impl HubApp {
             let Some(build) = card.new_build(env) else {
                 continue;
             };
-            if self.known.insert(card.info.id, build) != Some(build) {
+            // What is updated without a click needs no message.
+            if self.known.insert(card.info.id, build) != Some(build) && !card.auto {
                 news.push(format!("{} build {build}", card.info.name));
             }
         }
@@ -514,6 +540,40 @@ impl HubApp {
                 self.reply.clone(),
             );
         }
+    }
+
+    /// Shows the report of a problem with `id` once it is put together.
+    fn show_report(&mut self, id: AppId) {
+        let (services, reply) = (self.services.clone(), self.reply.clone());
+        let Some(card) = self.card(id) else {
+            return;
+        };
+        card.asking = Some(Question::Report);
+        card.report = None;
+        let newest = card.changes().first().map(|r| r.version.label());
+        let (installer, computer) = (services.installer, services.computer);
+        let message = card.message.clone();
+        write_report(installer, computer, card.info, newest, message, reply);
+    }
+
+    /// Starts the updates for which the user wants no click, each build once: whoever cancels
+    /// one is not asked again and again.
+    fn update_by_itself(&mut self) {
+        if self.job.is_some() || self.batch.is_some() || self.closing || self.unanswered > 0 {
+            return;
+        }
+        let env = &self.services.computer.env;
+        let mut waiting = Vec::new();
+        for card in self.cards.iter().filter(|c| c.auto && c.in_update_all(env)) {
+            let (id, build) = (card.info.id, card.new_build(env));
+            let free = card.asking.is_none() && card.closing.is_none();
+            if let (Some(build), true) = (build, free) {
+                if self.tried.insert(id, build) != Some(build) {
+                    waiting.push(id);
+                }
+            }
+        }
+        self.start_batch(waiting, false);
     }
 
     /// Asks once for the builds between the installed and the newest one, to show what is new
@@ -676,7 +736,8 @@ impl HubApp {
         if let Some(Installed::Installed { dir, .. }) = &card.installed {
             let program = dir.join(card.info.program(platform));
             card.message = None;
-            start(services.installer, id, program, reply);
+            let (installer, computer) = (services.installer, services.computer);
+            start(installer, computer, card.info, program, reply);
         }
     }
 
@@ -709,6 +770,7 @@ impl HubApp {
         self.ask_for_missed();
         self.look_for_closed(now);
         self.tell_news(ctx);
+        self.update_by_itself();
         self.guard_close(ctx);
     }
 
@@ -884,6 +946,14 @@ mod tests {
             Err(std::io::Error::other("no"))
         }
 
+        fn run_app(&self, program: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+            self.start(program).map(|()| false)
+        }
+
+        fn system_name(&self) -> String {
+            "Test OS".to_owned()
+        }
+
         fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
             true
         }
@@ -911,6 +981,14 @@ mod tests {
 
         fn start(&self, _: &Path) -> std::io::Result<()> {
             Ok(())
+        }
+
+        fn run_app(&self, program: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+            self.start(program).map(|()| false)
+        }
+
+        fn system_name(&self) -> String {
+            "Test OS".to_owned()
         }
 
         fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
@@ -942,6 +1020,14 @@ mod tests {
             Ok(())
         }
 
+        fn run_app(&self, program: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+            self.start(program).map(|()| false)
+        }
+
+        fn system_name(&self) -> String {
+            "Test OS".to_owned()
+        }
+
         fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
             true
         }
@@ -970,6 +1056,8 @@ mod tests {
             builds: None,
             skipped: None,
             closing: None,
+            report: None,
+            auto: false,
         }];
         // The results of the first check are not wanted here.
         let (tx, rx) = mpsc::channel();
@@ -1158,6 +1246,52 @@ mod tests {
         app.reply.tx.send(Msg::Closed(id, true)).unwrap();
         app.drain();
         assert!(app.job.is_none());
+    }
+
+    #[test]
+    fn a_report_is_shown_and_copied() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.services.installer = Arc::new(Works);
+        // It ends with an error; the card says so.
+        app.execute(Action::Start(id));
+        take_next(&mut app);
+        let message = "Musiton ended with an error";
+        assert_eq!(app.cards[0].message.as_deref(), Some(message));
+        app.execute(Action::ShowReport(id));
+        assert_eq!(app.cards[0].asking, Some(Question::Report));
+        take_next(&mut app);
+        let report = app.cards[0].report.clone().unwrap();
+        assert!(report.contains(message) && report.contains("System: Test OS"));
+        app.execute(Action::CopyReport(id));
+        assert_eq!((app.cards[0].asking, &app.cards[0].report), (None, &None));
+        assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn a_build_is_installed_by_itself_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.unanswered = 0;
+        app.update_by_itself();
+        assert!(app.job.is_none(), "not chosen");
+        app.execute(Action::ChangeAuto(id));
+        app.update_by_itself();
+        assert!(app.job.is_some());
+        finish(&mut app);
+        app.cards[0].installed = Some(portable(Some(41)));
+        app.execute(Action::Cancel(id));
+        app.update_by_itself();
+        assert!(app.job.is_none(), "the user cancelled it");
+        app.cards[0].latest = Some(Ok(release(Some(43), None)));
+        app.update_by_itself();
+        assert!(app.job.is_some(), "a newer build");
+        finish(&mut app);
+        while !app.services.computer.store().settings().auto(id) {
+            std::thread::yield_now();
+        }
     }
 
     #[test]
@@ -1421,6 +1555,8 @@ mod tests {
             builds: None,
             skipped: None,
             closing: None,
+            report: None,
+            auto: false,
         });
         app
     }

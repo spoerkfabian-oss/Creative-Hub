@@ -14,6 +14,8 @@ before the hub first replaces files in a Windows folder chosen that way, it asks
 is open, the hub looks for new builds every hour and reports them on the desktop if you are
 working in another window. A card with an update says what is new, also in builds you missed.
 If an app is still open, its update waits and starts when you close it, as long as the hub stays open.
+"Update automatically" in the "•••" menu installs new builds of that app without a click while the hub is open (Linux still asks for your password).
+"Report a problem…" puts together app, build, system and the last error output, ready to paste into a chat; the hub sends nothing itself.
 "Install several…" installs all the apps you tick, one after the other. "Remove…" removes an app again
 after a question; your own files stay (portable copies are deleted by hand). "Look" changes between dark and light, and between
 the hub's own window buttons and the system's title bar. Drag the top row to move the window, double-click it for full size.
