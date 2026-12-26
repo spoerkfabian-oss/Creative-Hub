@@ -71,3 +71,4 @@
 - 2026-12-24: new look like Musiton's, dark and light; the button of a missing app is now called "Download & install".
 - 2026-12-24: Knowlify can be installed and updated; the blue buttons react to the mouse and the Tab key.
 - 2026-12-26: phase 6: news on the cards, desktop messages, removing apps, SysMon's background process no longer blocks its update.
+- 2026-12-26: "Older builds…" added (owner picked it from a list of ideas; the ideas for the other apps went to their sessions). The apps keep their five newest builds, so the hub can go back at most four.

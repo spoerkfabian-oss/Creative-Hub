@@ -25,12 +25,15 @@ pub enum FetchError {
 pub trait ReleaseSource: Send + Sync {
     /// The newest release of `repo` (`owner/name`).
     fn latest(&self, repo: &str) -> Result<Release, FetchError>;
+    /// All builds of `repo` that are still offered, newest first.
+    fn all(&self, repo: &str) -> Result<Vec<Release>, FetchError>;
 }
 
 /// A source with fixed answers, for tests and the demo.
 #[derive(Debug, Clone, Default)]
 pub struct MockSource {
     answers: HashMap<String, Result<String, FetchError>>,
+    lists: HashMap<String, String>,
 }
 
 impl MockSource {
@@ -42,6 +45,12 @@ impl MockSource {
     /// Answers `repo` with this release JSON.
     pub fn with_json(mut self, repo: &str, json: &str) -> Self {
         self.answers.insert(repo.to_owned(), Ok(json.to_owned()));
+        self
+    }
+
+    /// Answers the question for all builds of `repo` with this JSON.
+    pub fn with_list(mut self, repo: &str, json: &str) -> Self {
+        self.lists.insert(repo.to_owned(), json.to_owned());
         self
     }
 
@@ -59,6 +68,10 @@ impl MockSource {
             .with_json(
                 "spoerkfabian-oss/Musiton",
                 include_str!("../tests/fixtures/musiton-build-42.json"),
+            )
+            .with_list(
+                "spoerkfabian-oss/Musiton",
+                include_str!("../tests/fixtures/musiton-releases.json"),
             )
             .with_json(
                 "spoerkfabian-oss/Ungine",
@@ -92,6 +105,13 @@ impl ReleaseSource for MockSource {
             Some(Ok(json)) => Ok(crate::release::parse_release(json)?),
             Some(Err(e)) => Err(e.clone()),
             None => Err(FetchError::NoRelease),
+        }
+    }
+
+    fn all(&self, repo: &str) -> Result<Vec<Release>, FetchError> {
+        match self.lists.get(repo) {
+            Some(json) => Ok(crate::release::parse_releases(json)?),
+            None => self.latest(repo).map(|r| vec![r]),
         }
     }
 }

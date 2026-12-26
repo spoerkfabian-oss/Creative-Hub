@@ -43,6 +43,10 @@ pub enum Action {
     Locate(AppId),
     /// Open the app's install folder.
     OpenFolder(AppId),
+    /// Show the older builds of the app that can be installed.
+    ShowOlder(AppId),
+    /// Install this older build of the app.
+    InstallOlder(AppId, u64),
     /// Show all versions of the app on GitHub.
     ShowVersions(AppId),
     /// Update every app that has an update.
@@ -58,6 +62,8 @@ pub enum Question {
     Replace,
     /// Whether the app is to be removed.
     Remove,
+    /// Which older build is to be installed.
+    Older,
 }
 
 /// One card's data.
@@ -73,6 +79,10 @@ pub struct AppCard {
     pub message: Option<String>,
     /// What the card asks right now.
     pub asking: Option<Question>,
+    /// All builds that are still offered, newest first (`None` = not asked for yet).
+    pub builds: Option<Vec<Release>>,
+    /// The build the user does not want, because they went back to an older one.
+    pub skipped: Option<u64>,
 }
 
 /// The running install, update or removal; there is at most one.
@@ -97,7 +107,38 @@ impl AppCard {
             latest: None,
             message: None,
             asking: None,
+            builds: None,
+            skipped: None,
         }
+    }
+
+    /// Whether the user can go back to an older build: where updates need no question.
+    pub fn can_go_back(&self) -> bool {
+        let managed = match &self.installed {
+            Some(Installed::Installed { kind, .. }) => {
+                !matches!(kind, InstallKind::Unmanaged | InstallKind::ChosenFolder)
+            }
+            _ => false,
+        };
+        managed && self.info.verified
+    }
+
+    /// The builds that are older than the installed one and fit this computer. While the
+    /// installed build is unknown, those older than the newest.
+    pub fn older_builds(&self, env: &Env) -> Vec<&Release> {
+        let Some(installed) = &self.installed else {
+            return Vec::new();
+        };
+        let known = match installed {
+            Installed::Installed { build, .. } => *build,
+            Installed::NotInstalled => None,
+        };
+        let newest = || self.release().and_then(|r| r.version.build);
+        let limit = known.or_else(newest);
+        let all = self.builds.iter().flatten();
+        all.filter(|r| r.version.build < limit)
+            .filter(|r| pick_asset(self.info, installed, env, r).is_some())
+            .collect()
     }
 
     /// Whether the hub can remove the app: only what a setup or a package manager installed.
@@ -149,10 +190,16 @@ impl AppCard {
         self.wants_update() && self.fitting_asset(env).is_some()
     }
 
-    /// The newest build if it is surely newer than the installed one and can be installed.
+    /// The newest build if it is surely newer than the installed one and can be installed, and
+    /// the user has not gone back from it.
     pub fn new_build(&self, env: &Env) -> Option<u64> {
         let newer = self.status() == Some(Status::UpdateAvailable) && self.can_update(env);
-        self.release()?.version.build.filter(|_| newer)
+        let wanted = |build: &u64| self.skipped.is_none_or(|skipped| *build > skipped);
+        self.release()?
+            .version
+            .build
+            .filter(|_| newer)
+            .filter(wanted)
     }
 
     /// The chosen folder whose files the hub may replace only after asking (`None` = no need
@@ -352,11 +399,12 @@ fn card_text_ui(
     let busy = jobs.running.is_some();
     let question = card.asking.filter(|_| free);
     let remove = question == Some(Question::Remove) && card.can_remove();
+    let older = question == Some(Question::Older) && card.can_go_back();
     let replace = question == Some(Question::Replace) && card.can_update(env);
     let replace = card.folder_to_ask_for().filter(|_| replace);
     ui.horizontal(|ui| {
         ui.label(look::title(card.info.name));
-        if free && !remove && replace.is_none() {
+        if free && !remove && !older && replace.is_none() {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| buttons_ui(ui, card, env, busy, actions));
         }
@@ -378,6 +426,10 @@ fn card_text_ui(
         ));
         let yes = ("Yes, remove it", Action::ConfirmRemove(id));
         ui.horizontal(|ui| question_ui(ui, id, busy, yes, "Keep it", actions));
+        return;
+    }
+    if older {
+        older_ui(ui, card, env, busy, actions);
         return;
     }
     if let Some(dir) = replace {
@@ -410,6 +462,37 @@ fn card_text_ui(
     }
     if let Some(message) = &card.message {
         ui.colored_label(ui.visuals().warn_fg_color, message);
+    }
+}
+
+/// The older builds to choose from; `busy`: another app is being installed.
+fn older_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &mut Vec<Action>) {
+    let id = card.info.id;
+    let older = card.older_builds(env);
+    if card.builds.is_none() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Looking for older builds…");
+        });
+    } else if older.is_empty() {
+        ui.label("No older build is offered");
+    } else {
+        ui.label("Go back to which build? \"Update all\" then waits for the next new one.");
+    }
+    for release in older {
+        let Some(build) = release.version.build else {
+            continue;
+        };
+        ui.horizontal(|ui| {
+            let button = egui::Button::new(format!("Install build {build}"));
+            if ui.add_enabled(!busy, button).clicked() {
+                actions.push(Action::InstallOlder(id, build));
+            }
+            ui.weak(release.notes.lines().next().unwrap_or_default());
+        });
+    }
+    if ui.button("Close").clicked() {
+        actions.push(Action::Decline(id));
     }
 }
 
@@ -526,6 +609,12 @@ fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
     let entries = [
         (installed, true, "Open folder", Action::OpenFolder(id)),
         (true, !busy, "Locate…", Action::Locate(id)),
+        (
+            card.can_go_back(),
+            !busy,
+            "Older builds…",
+            Action::ShowOlder(id),
+        ),
         (true, true, "All versions", Action::ShowVersions(id)),
         (card.can_remove(), !busy, "Remove…", Action::Remove(id)),
     ];
@@ -668,6 +757,8 @@ pub(crate) mod tests {
             latest,
             message: None,
             asking: None,
+            builds: None,
+            skipped: None,
         }
     }
 
@@ -693,7 +784,15 @@ pub(crate) mod tests {
         // A fixed number of frames: a spinner never comes to rest.
         harness.run_steps(3);
         if let Some(label) = click {
-            if ["Open folder", "Locate…", "All versions", "Remove…"].contains(&label) {
+            if [
+                "Open folder",
+                "Locate…",
+                "Older builds…",
+                "All versions",
+                "Remove…",
+            ]
+            .contains(&label)
+            {
                 harness.get_by_label(MORE).click();
                 harness.run_steps(3);
             }
@@ -718,6 +817,36 @@ pub(crate) mod tests {
             "Not installed",
         ];
         assert!(labels.map(top).is_sorted());
+    }
+
+    #[test]
+    fn an_older_build_can_be_chosen() {
+        let id = AppId::Musiton;
+        let mut card = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+        let harness = run(vec![card.clone()], Some("Older builds…"));
+        assert_eq!(harness.state(), &vec![Action::ShowOlder(id)]);
+        card.asking = Some(Question::Older);
+        run(vec![card.clone()], None).get_by_label("Looking for older builds…");
+        card.builds = Some([42, 41, 40].map(|b| release(Some(b), None)).to_vec());
+        let harness = run(vec![card.clone()], Some("Install build 40"));
+        assert_eq!(harness.state(), &vec![Action::InstallOlder(id, 40)]);
+        // Neither the installed build nor a newer one.
+        assert!(harness.query_by_label("Install build 41").is_none());
+        assert!(harness.query_by_label("Install build 42").is_none());
+        card.builds = Some(Vec::new());
+        let harness = run(vec![card], Some("Close"));
+        assert_eq!(harness.state(), &vec![Action::Decline(id)]);
+    }
+
+    #[test]
+    fn a_skipped_build_is_offered_only_on_its_card() {
+        let mut card = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+        card.skipped = Some(42);
+        let harness = run(vec![card.clone()], None);
+        harness.get_by_label("Update");
+        assert!(harness.query_by_label("Update all").is_none());
+        card.latest = Some(Ok(release(Some(43), None)));
+        run(vec![card], None).get_by_label("Update all");
     }
 
     #[test]

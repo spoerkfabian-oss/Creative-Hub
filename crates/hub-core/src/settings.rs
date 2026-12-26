@@ -19,6 +19,8 @@ pub struct Settings {
     /// Apps whose chosen folder the hub may update.
     agreed: BTreeSet<&'static str>,
     records: BTreeMap<&'static str, Record>,
+    /// Newest builds from which the user went back to an older one.
+    skipped: BTreeMap<&'static str, u64>,
     light: bool,
 }
 
@@ -63,6 +65,16 @@ impl Settings {
         };
     }
 
+    /// The build of `id` that the user does not want: they went back to an older one.
+    pub fn skipped(&self, id: AppId) -> Option<u64> {
+        self.skipped.get(id.key()).copied()
+    }
+
+    /// Remembers that the user does not want `build` of `id`.
+    pub fn skip(&mut self, id: AppId, build: u64) {
+        self.skipped.insert(id.key(), build);
+    }
+
     /// Whether the user chose the light look instead of the dark one.
     pub fn light(&self) -> bool {
         self.light
@@ -93,6 +105,9 @@ impl Settings {
                     settings.agree_to_folder(id, Path::new(folder));
                 }
             }
+            if let Some(build) = app["skipped"].as_u64() {
+                settings.skip(id, build);
+            }
             let number = |key: &str| app["installed"][key].as_u64();
             if let (Some(build), Some(size), Some(modified)) =
                 (number("build"), number("size"), number("modified"))
@@ -122,6 +137,9 @@ impl Settings {
                     "modified": r.program.modified,
                 });
                 app.insert("installed".to_owned(), installed);
+            }
+            if let Some(build) = self.skipped(id) {
+                app.insert("skipped".to_owned(), json!(build));
             }
             if !app.is_empty() {
                 apps.insert(id.key().to_owned(), Value::Object(app));

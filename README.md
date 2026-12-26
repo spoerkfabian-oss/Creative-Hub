@@ -7,7 +7,8 @@ A tiny, fast launcher for the Creative suite: **Ungine** (game engine), **Musito
 
 It shows one card per app, the installed apps first, with the installed build and the newest build
 on GitHub, and buttons to download and install, start and update. "•••" opens a menu with the rest:
-open the app's folder, "Locate…", all versions on GitHub, "Remove…". Each card says whether the app is up to
+open the app's folder, "Locate…", "Older builds…" (go back if a new build causes trouble), all versions on GitHub,
+"Remove…". Each card says whether the app is up to
 date or an update is available. An app installed somewhere else is found with "Locate…";
 before the hub first replaces files in a Windows folder chosen that way, it asks. While the window
 is open, the hub looks for new builds every hour and reports them on the desktop if you are

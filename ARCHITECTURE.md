@@ -77,5 +77,8 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     app's own uninstaller or the package manager. A folder without an uninstaller is left alone.
 14. New builds are told on the desktop once every answer of a check is there, each build once, and
     not while the window is in front.
-15. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+15. Going back to an older build is the normal install job with an older release (`releases?per_page=30`,
+    asked for only when the user opens the list). The newest build at that time is saved as `skipped`;
+    "Update all" and the desktop messages leave it out, the card's own "Update" does not.
+16. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.
