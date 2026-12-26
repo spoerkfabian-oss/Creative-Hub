@@ -114,6 +114,7 @@ fn run() -> anyhow::Result<()> {
             pick_folder: folder_dialog(),
         }
     };
+    let system_frame = services.computer.store().settings().system_frame();
     let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
     let screenshot = args.screenshot.clone();
     let options = eframe::NativeOptions {
@@ -123,6 +124,8 @@ fn run() -> anyhow::Result<()> {
             // The name of the start-menu entry on Linux.
             .with_app_id("creative-hub")
             .with_icon(eframe::icon_data::from_png_bytes(ICON).context("damaged icon")?)
+            .with_decorations(system_frame)
+            .with_min_inner_size([520.0, 320.0])
             .with_inner_size([720.0, 640.0]),
         ..Default::default()
     };

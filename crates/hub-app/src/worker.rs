@@ -174,6 +174,15 @@ pub fn save_look(computer: Arc<Computer>, ctx: egui::Context) {
     });
 }
 
+/// Remembers that the user changed between the system's title bar and the hub's own buttons.
+pub fn save_frame(computer: Arc<Computer>) {
+    std::thread::spawn(move || {
+        // Not saved means only that the hub starts with the former one. Each click turns the
+        // setting around, so the order of quick clicks does not matter.
+        let _ = computer.store().change(|s| s.change_frame());
+    });
+}
+
 /// Starts the program file `program` of the app `id`.
 pub fn start(installer: Arc<dyn Installer>, id: AppId, program: PathBuf, reply: Reply) {
     std::thread::spawn(move || {

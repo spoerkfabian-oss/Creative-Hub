@@ -47,6 +47,19 @@ pub struct Computer {
     store: Mutex<Store>,
 }
 
+/// The lock on the folder for downloads.
+#[derive(Debug)]
+pub struct WorkLock(File);
+
+impl Drop for WorkLock {
+    /// Closing the file alone is not enough: a program that is being started at that moment
+    /// still has a copy of it and would keep the lock for an instant.
+    fn drop(&mut self) {
+        // If it fails, the lock ends when the last copy is closed.
+        let _ = self.0.unlock();
+    }
+}
+
 impl Computer {
     /// A computer with this folder for downloads and this settings file.
     pub fn new(env: Env, work: Option<PathBuf>, settings: PathBuf) -> Self {
@@ -139,15 +152,15 @@ impl Computer {
     }
 
     /// The private folder for downloads, locked for this hub: `Ok(None)` while another hub
-    /// installs something. The lock ends when the file is dropped.
-    pub fn lock_work_dir(&self) -> Result<Option<(PathBuf, File)>, PackageError> {
+    /// installs something. The lock ends when it is dropped.
+    pub fn lock_work_dir(&self) -> Result<Option<(PathBuf, WorkLock)>, PackageError> {
         let dir = self
             .work
             .clone()
             .ok_or_else(|| PackageError::Io(std::io::Error::other("the home folder is unknown")))?;
         make_private_dir(&dir)?;
         let file = File::create(dir.join("lock"))?;
-        Ok(file.try_lock().is_ok().then_some((dir, file)))
+        Ok(file.try_lock().is_ok().then(|| (dir, WorkLock(file))))
     }
 
     /// Undoes file exchanges that were stopped midway, unless another hub is at work.

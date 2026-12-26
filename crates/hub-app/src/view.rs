@@ -11,9 +11,13 @@ use hub_core::status::{compare, pick_asset, Status};
 use crate::icons;
 use crate::job::Stage;
 use crate::look;
+use crate::window_bar;
 
 /// The button for what is needed less often.
 const MORE: &str = "•••";
+
+/// Height of the window's top row.
+pub const TOP_ROW: f32 = 34.0;
 
 /// Width and height of an app's icon.
 const ICON_SIZE: f32 = 44.0;
@@ -53,6 +57,8 @@ pub enum Action {
     UpdateAll,
     /// Change between the light and the dark look.
     ChangeLook,
+    /// Change between the system's title bar and the hub's own window buttons.
+    ChangeFrame,
 }
 
 /// What a card asks before anything happens.
@@ -231,11 +237,29 @@ pub struct Jobs<'a> {
     pub waiting: &'a [AppId],
 }
 
-/// Draws the header and all cards, the installed apps first; returns the actions the user triggered this frame.
-pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -> Vec<Action> {
+/// Draws the window's top row; returns the actions the user triggered this frame.
+/// `system_frame`: the system draws the title bar and its buttons.
+pub fn header_ui(
+    ui: &mut egui::Ui,
+    cards: &[AppCard],
+    env: &Env,
+    jobs: Jobs<'_>,
+    system_frame: bool,
+) -> Vec<Action> {
     let mut actions = Vec::new();
-    ui.horizontal(|ui| {
-        ui.heading("Creative Hub");
+    let mut row = ui.max_rect();
+    row.set_height(TOP_ROW);
+    ui.advance_cursor_after_rect(row);
+    if !system_frame {
+        row = window_bar::top_row(ui, row);
+    }
+    let row = egui::UiBuilder::new()
+        .max_rect(row.shrink2(egui::vec2(8.0, 0.0)))
+        .layout(egui::Layout::left_to_right(egui::Align::Center));
+    ui.scope_builder(row, |ui| {
+        // Not selectable: dragging the title moves the window.
+        let title = egui::RichText::new("Creative Hub").heading();
+        ui.add(egui::Label::new(title).selectable(false));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if cards.iter().any(|c| c.in_update_all(env))
                 && look::main_button(ui, jobs.running.is_none(), "Update all").clicked()
@@ -250,17 +274,32 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
             {
                 actions.push(Action::Refresh);
             }
-            let other = if ui.visuals().dark_mode {
-                "Light look"
-            } else {
-                "Dark look"
-            };
-            if ui.button(other).clicked() {
-                actions.push(Action::ChangeLook);
-            }
+            ui.menu_button("Look", |ui| {
+                let other = if ui.visuals().dark_mode {
+                    "Light look"
+                } else {
+                    "Dark look"
+                };
+                if ui.button(other).clicked() {
+                    actions.push(Action::ChangeLook);
+                }
+                let other = if system_frame {
+                    "Own window buttons"
+                } else {
+                    "System title bar"
+                };
+                if ui.button(other).clicked() {
+                    actions.push(Action::ChangeFrame);
+                }
+            });
         });
     });
-    ui.add_space(6.0);
+    actions
+}
+
+/// Draws all cards, the installed apps first; returns the actions the user triggered this frame.
+pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -> Vec<Action> {
+    let mut actions = Vec::new();
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         let known = |c: &&AppCard, installed: bool| {
@@ -777,7 +816,9 @@ pub(crate) mod tests {
         let env = env();
         let mut harness = Harness::new_ui_state(
             move |ui, actions: &mut Vec<Action>| {
-                actions.extend(hub_ui(ui, &cards, &env, Jobs { running, waiting }))
+                let jobs = Jobs { running, waiting };
+                actions.extend(header_ui(ui, &cards, &env, jobs, false));
+                actions.extend(hub_ui(ui, &cards, &env, jobs));
             },
             Vec::new(),
         );
@@ -794,6 +835,10 @@ pub(crate) mod tests {
             .contains(&label)
             {
                 harness.get_by_label(MORE).click();
+                harness.run_steps(3);
+            }
+            if ["Light look", "System title bar"].contains(&label) {
+                harness.get_by_label("Look").click();
                 harness.run_steps(3);
             }
             harness.get_by_label(label).click();
@@ -910,6 +955,8 @@ pub(crate) mod tests {
     fn the_look_can_be_changed() {
         let harness = run(vec![], Some("Light look"));
         assert_eq!(harness.state(), &vec![Action::ChangeLook]);
+        let harness = run(vec![], Some("System title bar"));
+        assert_eq!(harness.state(), &vec![Action::ChangeFrame]);
     }
 
     #[test]

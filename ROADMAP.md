@@ -55,6 +55,11 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Installed apps first, an icon on every card, a menu for what is needed less often
 - [x] "Older builds…" installs an older build; "Update all" and the desktop messages then wait for the next new one
 - [x] SysMon can be updated while only its background process runs
-- [ ] Tried on Linux with a `.deb`: message, removal, SysMon update, going back to an older build
+- [x] Tried on Linux with a `.deb`: message, removal, SysMon update, going back to an older build
 - [ ] Tried on Windows: message, removal of Musiton and of Ungine (administrator prompt), going back
 - [ ] Tried on Fedora: going back (whether `dnf install` takes an older file)
+
+## Phase 7 – The suite's window buttons
+- [x] Own minimize, full size and close buttons in the top row, as in Musiton; the row moves the window, the edges resize it
+- [x] "Look" > "System title bar" brings the system's title bar back; the choice is kept
+- [ ] Tried on the owner's Linux laptop, on Windows and on Wayland

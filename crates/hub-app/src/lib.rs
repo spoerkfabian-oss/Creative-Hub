@@ -9,4 +9,5 @@ pub mod job;
 pub mod look;
 pub mod system;
 pub mod view;
+pub mod window_bar;
 pub mod worker;

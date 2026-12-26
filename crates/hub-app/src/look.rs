@@ -143,6 +143,15 @@ pub fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     .inner
 }
 
+/// Marks on top of other things: white on dark, black in the light look.
+pub fn mark(dark: bool, alpha: u8) -> Color32 {
+    if dark {
+        Color32::from_white_alpha(alpha)
+    } else {
+        Color32::from_black_alpha(alpha)
+    }
+}
+
 /// The frame of an area: a flat box with a thin gap to its neighbours.
 pub fn area(style: &Style) -> Frame {
     Frame::new()
