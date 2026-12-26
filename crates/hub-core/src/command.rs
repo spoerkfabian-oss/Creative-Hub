@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::SetupKind;
+use crate::catalog::{Platform, SetupKind};
 use crate::install::PackageSystem;
 
 /// Exit code of [`setup`] when the user declined the administrator prompt.
@@ -19,6 +19,29 @@ if ($env:HUB_DIR) { $list += '/D=' + $env:HUB_DIR }; \
 try { $p = Start-Process -FilePath $env:HUB_SETUP -ArgumentList $list -Verb RunAs -Wait -PassThru } \
 catch { exit 1223 }; \
 exit $p.ExitCode";
+
+/// Runs an uninstaller as administrator and passes on its exit code.
+const ELEVATED_REMOVAL: &str = "\
+$ErrorActionPreference = 'Stop'; \
+$list = @('/S', ('_?=' + $env:HUB_DIR)); \
+try { $p = Start-Process -FilePath $env:HUB_SETUP -ArgumentList $list -Verb RunAs -Wait -PassThru } \
+catch { exit 1223 }; \
+exit $p.ExitCode";
+
+/// The name Windows knows the hub by: the `identifier` of its setup, which the Start menu entry
+/// carries. Without that entry (a portable copy) Windows shows no messages of the hub.
+const WINDOWS_ID: &str = "io.github.spoerkfabian-oss.creative-hub";
+
+/// Shows a message on the Windows desktop. Its texts come in through the environment.
+const TOAST: &str = "\
+$ErrorActionPreference = 'Stop'; \
+$m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; \
+$t = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]; \
+$x = $m::GetTemplateContent('ToastText02'); \
+$n = $x.GetElementsByTagName('text'); \
+[void]$n.Item(0).AppendChild($x.CreateTextNode($env:HUB_TITLE)); \
+[void]$n.Item(1).AppendChild($x.CreateTextNode($env:HUB_TEXT)); \
+$m::CreateToastNotifier($env:HUB_ID).Show($t::new($x))";
 
 /// A program to run, with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,22 +70,118 @@ pub fn setup(kind: SetupKind, file: &Path, dir: Option<&Path>, system_root: &Pat
             }),
             env: Vec::new(),
         },
-        SetupKind::Administrator => CommandLine {
-            program: system_root
-                .join("System32")
-                .join("WindowsPowerShell")
-                .join("v1.0")
-                .join("powershell.exe"),
-            args: ["-NoProfile", "-NonInteractive", "-Command", ELEVATED]
-                .map(OsString::from)
-                .to_vec(),
-            raw_arg: None,
-            env: vec![
+        SetupKind::Administrator => powershell(
+            system_root,
+            ELEVATED,
+            vec![
                 ("HUB_SETUP", file.into()),
                 ("HUB_DIR", dir.map(OsString::from).unwrap_or_default()),
             ],
+        ),
+    }
+}
+
+/// Windows' own PowerShell, which runs `script`.
+fn powershell(system_root: &Path, script: &str, env: Vec<(&'static str, OsString)>) -> CommandLine {
+    CommandLine {
+        program: system_root
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe"),
+        args: ["-NoProfile", "-NonInteractive", "-Command", script]
+            .map(OsString::from)
+            .to_vec(),
+        raw_arg: None,
+        env,
+    }
+}
+
+/// Shows a message on the desktop. `text` must not hold `<` or `&`: some Linux desktops read
+/// them as formatting.
+pub fn desktop_message(
+    platform: Platform,
+    title: &str,
+    text: &str,
+    system_root: &Path,
+) -> CommandLine {
+    match platform {
+        Platform::Windows => powershell(
+            system_root,
+            TOAST,
+            vec![
+                ("HUB_ID", WINDOWS_ID.into()),
+                ("HUB_TITLE", title.into()),
+                ("HUB_TEXT", text.into()),
+            ],
+        ),
+        Platform::Linux => CommandLine {
+            program: "/usr/bin/notify-send".into(),
+            args: [
+                "--app-name=Creative Hub",
+                "--icon=creative-hub",
+                "--",
+                title,
+                text,
+            ]
+            .map(OsString::from)
+            .to_vec(),
+            raw_arg: None,
+            env: Vec::new(),
         },
     }
+}
+
+/// Runs the Windows uninstaller `file` of the app in `dir` without questions. `_?=` makes it
+/// work in place, so that its end is the end of the removal; it then cannot delete itself.
+pub fn uninstall(kind: SetupKind, file: &Path, dir: &Path, system_root: &Path) -> CommandLine {
+    match kind {
+        SetupKind::PerUser => {
+            let mut arg = OsString::from("_?=");
+            arg.push(dir);
+            CommandLine {
+                program: file.to_path_buf(),
+                args: vec!["/S".into()],
+                raw_arg: Some(arg),
+                env: Vec::new(),
+            }
+        }
+        SetupKind::Administrator => powershell(
+            system_root,
+            ELEVATED_REMOVAL,
+            vec![("HUB_SETUP", file.into()), ("HUB_DIR", dir.into())],
+        ),
+    }
+}
+
+/// Removes the Linux package `name`, and nothing else but what needs it (`None` without a
+/// package manager).
+pub fn remove_package(system: PackageSystem, name: &str) -> Option<CommandLine> {
+    let args: &[&str] = match system {
+        PackageSystem::Deb => &[
+            "/usr/bin/apt-get",
+            "-o",
+            "DPkg::Lock::Timeout=300",
+            "remove",
+            "-y",
+        ],
+        // Else dnf also removes what the app had brought along.
+        PackageSystem::Rpm => &[
+            "/usr/bin/dnf",
+            "--setopt=clean_requirements_on_remove=False",
+            "remove",
+            "-y",
+        ],
+        PackageSystem::None => return None,
+    };
+    let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    args.push(name.into());
+    Some(CommandLine {
+        program: "/usr/bin/pkexec".into(),
+        args,
+        raw_arg: None,
+        env: Vec::new(),
+    })
 }
 
 /// Installs the Linux package `file`; `pkexec` shows the desktop's password window (`None`
@@ -93,16 +212,16 @@ pub fn linux_package(system: PackageSystem, file: &Path) -> Option<CommandLine> 
     })
 }
 
-/// What went wrong, by the exit code of [`setup`] or [`linux_package`] (`None` = nothing;
+/// What went wrong, by the exit code of an installer or uninstaller (`None` = nothing;
 /// `code` is `None` if the program was stopped).
 pub fn problem(linux: bool, code: Option<i32>) -> Option<String> {
     let text = match code {
         Some(0) => return None,
-        Some(126) if linux => "The password window was closed; nothing was installed",
-        Some(127) if linux => "The system did not allow the installation",
-        Some(DECLINED) if !linux => "Windows was not allowed to install; nothing was changed",
-        Some(code) => return Some(format!("The installer reported an error (code {code})")),
-        None => "The installer was stopped",
+        Some(126) if linux => "The password window was closed; nothing was changed",
+        Some(127) if linux => "The system did not allow it; nothing was changed",
+        Some(DECLINED) if !linux => "Windows was not allowed to do it; nothing was changed",
+        Some(code) => return Some(format!("The system reported an error (code {code})")),
+        None => "It was stopped before the end",
     };
     Some(text.to_owned())
 }
@@ -155,6 +274,47 @@ mod tests {
             ["/usr/bin/dnf", "install", "-y", "/home/a b/x.deb"]
         );
         assert_eq!(linux_package(PackageSystem::None, file), None);
+    }
+
+    #[test]
+    fn removal() {
+        let dir = Path::new("C:/Users/Jörg Test/Musiton");
+        let file = dir.join("uninstall.exe");
+        let run = uninstall(SetupKind::PerUser, &file, dir, Path::new("W"));
+        assert_eq!(
+            (run.program.as_path(), &run.args[..]),
+            (&*file, &["/S".into()][..])
+        );
+        // Not quoted, although the path holds a space.
+        assert_eq!(run.raw_arg, Some("_?=C:/Users/Jörg Test/Musiton".into()));
+        let run = uninstall(SetupKind::Administrator, &file, dir, Path::new("W"));
+        assert!(run.program.starts_with("W"));
+        assert_eq!(
+            run.env,
+            [("HUB_SETUP", file.into()), ("HUB_DIR", dir.into())]
+        );
+        assert!(!ELEVATED_REMOVAL.contains('"'));
+
+        let deb = remove_package(PackageSystem::Deb, "musiton").unwrap();
+        assert_eq!(deb.program, Path::new("/usr/bin/pkexec"));
+        assert_eq!(deb.args[3..], ["remove", "-y", "musiton"]);
+        let rpm = remove_package(PackageSystem::Rpm, "musiton").unwrap();
+        assert_eq!(rpm.args[2..], ["remove", "-y", "musiton"]);
+        assert_eq!(remove_package(PackageSystem::None, "musiton"), None);
+    }
+
+    #[test]
+    fn desktop_messages() {
+        let root = Path::new("W");
+        let run = desktop_message(Platform::Linux, "-New", "it's out", root);
+        assert_eq!(run.args[2..], ["--", "-New", "it's out"]);
+        let run = desktop_message(Platform::Windows, "New", "it's out", root);
+        assert!(run.args.iter().all(|a| a != "it's out"));
+        assert!(run.env.contains(&("HUB_TEXT", "it's out".into())));
+        assert!(!TOAST.contains('"'));
+        // Windows shows the message only under the name the setup gave the hub.
+        let setup = include_str!("../../hub-app/Cargo.toml");
+        assert!(setup.contains(&format!("identifier = \"{WINDOWS_ID}\"")));
     }
 
     #[test]

@@ -267,6 +267,12 @@ pub fn candidate_dirs(app: &AppInfo, env: &Env, folder: Option<&Path>) -> Vec<Pa
     dirs
 }
 
+/// The uninstaller of the setup install in `dir`.
+pub fn uninstaller(dir: &Path) -> Option<PathBuf> {
+    let files = UNINSTALLERS.iter().map(|name| dir.join(name));
+    files.into_iter().find(|file| file.is_file())
+}
+
 /// Looks for `app` in its candidate folders; the first folder holding the program wins.
 pub fn detect(app: &AppInfo, env: &Env, known: &Known) -> Installed {
     let program = app.program(env.platform);
@@ -281,9 +287,7 @@ pub fn detect(app: &AppInfo, env: &Env, known: &Known) -> Installed {
         .as_ref()
         .filter(|_| dir == Path::new(app.linux_package_dir));
     let kind = match env.platform {
-        Platform::Windows if UNINSTALLERS.iter().any(|u| dir.join(u).is_file()) => {
-            InstallKind::Setup
-        }
+        Platform::Windows if uninstaller(&dir).is_some() => InstallKind::Setup,
         Platform::Windows if known.folder.as_ref() == Some(&dir) && !known.folder_agreed => {
             InstallKind::ChosenFolder
         }

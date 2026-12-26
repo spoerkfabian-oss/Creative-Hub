@@ -4,6 +4,7 @@ pub mod app;
 pub mod computer;
 pub mod demo;
 pub mod github;
+pub mod icons;
 pub mod job;
 pub mod look;
 pub mod system;

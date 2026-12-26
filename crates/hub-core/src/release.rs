@@ -88,7 +88,7 @@ fn normalize_sha256(hex: &str) -> Option<String> {
 pub struct Release {
     /// Version from the tag.
     pub version: ReleaseVersion,
-    /// First non-empty line of the release notes (trimmed).
+    /// What is new, in plain lines (empty = the release does not say).
     pub notes: String,
     /// Files.
     pub assets: Vec<Asset>,
@@ -135,9 +135,8 @@ pub fn parse_release(json: &str) -> Result<Release, ReleaseError> {
     let notes = value
         .get("body")
         .and_then(|b| b.as_str())
-        .and_then(|b| b.lines().map(str::trim).find(|l| !l.is_empty()))
-        .unwrap_or("")
-        .to_owned();
+        .map(news)
+        .unwrap_or_default();
     let assets = match value.get("assets") {
         None | Some(serde_json::Value::Null) => Vec::new(),
         Some(serde_json::Value::Array(list)) => list.iter().filter_map(parse_asset).collect(),
@@ -148,6 +147,75 @@ pub fn parse_release(json: &str) -> Result<Release, ReleaseError> {
         notes,
         assets,
     })
+}
+
+/// Most lines of news that are kept.
+const MAX_NEWS_LINES: usize = 6;
+
+/// Most characters of one line of news.
+const MAX_NEWS_CHARS: usize = 240;
+
+/// Starts of lines that tell the user nothing, most of them added by git and GitHub.
+const NO_NEWS: [&str; 7] = [
+    "Merge pull request ",
+    "Merge branch ",
+    "Co-Authored-By:",
+    "Claude-Session:",
+    "Built from ",
+    // SysMon's releases always carry the same text.
+    "For 64-bit Zorin OS",
+    "---",
+];
+
+/// The part of a release's text that says what is new, without Markdown signs. A heading such
+/// as "Downloads" ends it.
+fn news(body: &str) -> String {
+    let mut lines = Vec::new();
+    for line in body.lines().map(str::trim) {
+        let heading = line.starts_with('#');
+        let text = line.trim_start_matches('#').trim_start();
+        let end = ["downloads", "tests", "checksums", "installation"];
+        if heading && end.contains(&text.to_lowercase().as_str()) {
+            break;
+        }
+        // What the workflows write when there is no text.
+        let only_build = text.strip_prefix("Build ").and_then(parse_number);
+        if text.is_empty()
+            || only_build.is_some()
+            || NO_NEWS.iter().any(|start| text.starts_with(start))
+        {
+            continue;
+        }
+        if lines.len() == MAX_NEWS_LINES {
+            lines.push("…".to_owned());
+            break;
+        }
+        let text = text.replace("**", "").replace('`', "");
+        let (point, text) = match text.strip_prefix("- ").or(text.strip_prefix("* ")) {
+            Some(rest) => ("• ", rest),
+            None => ("", text.as_str()),
+        };
+        let mut line = format!("{point}{}", without_commit_type(text));
+        if let Some((end, _)) = line.char_indices().nth(MAX_NEWS_CHARS) {
+            line.truncate(end);
+            line.push('…');
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// `text` without the start that commit messages have (`feat(core): `), in case the release
+/// text is one.
+fn without_commit_type(text: &str) -> &str {
+    let Some((start, rest)) = text.split_once(": ") else {
+        return text;
+    };
+    let kind = start.split('(').next().unwrap_or(start);
+    match kind.trim_end_matches('!') {
+        "feat" | "fix" | "perf" | "refactor" | "docs" | "test" | "chore" | "build" | "ci" => rest,
+        _ => text,
+    }
 }
 
 /// One entry of a release's `assets` list (`None` if name or URL is missing).
@@ -270,7 +338,7 @@ mod tests {
     fn musiton_release() {
         let r = parse_release(MUSITON).unwrap();
         assert_eq!(r.version, version(Some(42), None));
-        assert_eq!(r.notes, "Faster mixer and new reverb presets.");
+        assert_eq!(r.notes, "Faster mixer and new reverb presets.\n• details");
         assert_eq!(r.assets.len(), 5);
         let setup = r.asset("Musiton-setup.exe").unwrap();
         assert_eq!(
@@ -335,10 +403,24 @@ mod tests {
     }
 
     #[test]
-    fn notes_are_the_first_non_empty_line() {
+    fn news_are_plain_lines() {
+        let body = "Merge pull request #5 from x/y\n\nfeat(app)!: **Pitch** per `note`\n- Slides\n\
+                    Note: ends in time\n\nCo-Authored-By: X\n## Downloads\nnot this";
+        let plain = "Pitch per note\n• Slides\nNote: ends in time";
+        assert_eq!(news(body), plain);
+        assert_eq!(news("Merge pull request #5 from x/y"), "");
+        assert_eq!(news("Build 7"), "");
+        assert_eq!(news("Build the piano roll"), "Build the piano roll");
+        // Long texts are cut, also between characters of several bytes.
+        assert_eq!(news(&"ü\n".repeat(50)).lines().count(), MAX_NEWS_LINES + 1);
+        assert_eq!(news(&"ü".repeat(999)).chars().count(), MAX_NEWS_CHARS + 1);
+    }
+
+    #[test]
+    fn notes_skip_empty_lines() {
         let r = parse_release(r#"{"tag_name":"build-1","body":"\r\n  \n  First line \r\nSecond"}"#)
             .unwrap();
-        assert_eq!(r.notes, "First line");
+        assert_eq!(r.notes, "First line\nSecond");
         let r = parse_release(r#"{"tag_name":"build-1","body":" \n "}"#).unwrap();
         assert_eq!(r.notes, "");
     }

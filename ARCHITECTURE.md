@@ -21,6 +21,7 @@ crates/
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
    ├─ job.rs       # one install or update from download to result; System and Installer traits
    ├─ look.rs      # colours, shapes and font of the suite, dark and light
+   ├─ icons.rs     # the app icons on the cards
    ├─ system.rs    # RealSystem: download, process list, running installers
    ├─ computer.rs  # Computer: environment, settings and download folder for the workers
    ├─ github.rs    # GithubSource (api.github.com, one ureq agent, 10 s timeout)
@@ -68,5 +69,13 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     its own folder is looked at. Its update is a normal job that runs while the hub runs; then the
     new program is started and the window closes. If it does not start, the window stays open and
     says so.
-12. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+12. An app is never replaced while it runs. The one exception is a process that works without a window
+    and goes on as the new version by itself (`AppInfo::background`, SysMon; owner decision 2026-12-26).
+    It does not block a removal either: it ends by itself within seconds when its program is gone,
+    and the user has no window to close.
+13. Removing is a job too: only setup and package installs, after a question on the card, with the
+    app's own uninstaller or the package manager. A folder without an uninstaller is left alone.
+14. New builds are told on the desktop once every answer of a check is there, each build once, and
+    not while the window is in front.
+15. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

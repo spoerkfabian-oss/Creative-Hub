@@ -1,8 +1,9 @@
 //! The hub window: holds the cards, takes in background results and executes actions.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hub_core::catalog::{catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
@@ -11,14 +12,17 @@ use hub_core::source::{FetchError, ReleaseSource};
 use crate::computer::Computer;
 use crate::job::{Installer, Progress, Stage};
 use crate::look;
-use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs};
+use crate::view::{hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs, Question};
 use crate::worker::{
-    check_releases, install, locate, refresh, save_look, start, update_hub, FolderPicker, Msg,
-    Reply,
+    check_releases, install, locate, refresh, remove, save_look, start, tell, update_hub,
+    FolderPicker, Msg, Reply,
 };
 
-/// Shown when the window is closed while files are being replaced.
-const NOT_NOW: &str = "Creative Hub can be closed as soon as the installation is finished";
+/// Shown when the window is closed while files are being replaced or removed.
+const NOT_NOW: &str = "Creative Hub can be closed as soon as this is finished";
+
+/// What the message about new builds asks for.
+const OPEN_THE_HUB: &str = "Open Creative Hub to update";
 
 /// How often the progress bar moves.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -59,8 +63,14 @@ pub struct HubApp {
     /// The updated hub has started; this one only closes.
     closing: bool,
     notice: Option<String>,
-    /// When to ask for new releases again, on egui's clock.
+    /// When the window opened. egui's own clock stands still while it is minimized.
+    opened: Instant,
+    /// When to ask for new releases again, in seconds since `opened`.
     next_check: f64,
+    /// Answers of the running checks that are still to come.
+    unanswered: usize,
+    /// New builds the user knows of: seen in the window or told on the desktop.
+    known: HashMap<AppId, u64>,
     screenshot: Option<Screenshot>,
 }
 
@@ -107,6 +117,7 @@ impl HubApp {
             services.computer.clone(),
             reply.clone(),
         );
+        let unanswered = services.computer.checked().count();
         HubApp {
             cards: catalog().iter().map(AppCard::checking).collect(),
             own: services
@@ -121,7 +132,10 @@ impl HubApp {
             batch: None,
             closing: false,
             notice: None,
+            opened: Instant::now(),
             next_check: CHECK_INTERVAL,
+            unanswered,
+            known: HashMap::new(),
             screenshot: None,
         }
     }
@@ -147,6 +161,9 @@ impl HubApp {
     /// Puts the background results that arrived into the cards.
     fn drain(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
+            if matches!(msg, Msg::Latest(..)) {
+                self.unanswered = self.unanswered.saturating_sub(1);
+            }
             let id = match &msg {
                 Msg::Local(id, _)
                 | Msg::Latest(id, _)
@@ -160,7 +177,9 @@ impl HubApp {
             match msg {
                 Msg::Local(_, installed) => {
                     // A question on the card was about the folder found before.
-                    card.asking &= card.installed.as_ref() == Some(&installed);
+                    if card.installed.as_ref() != Some(&installed) {
+                        card.asking = None;
+                    }
                     card.installed = Some(installed);
                 }
                 // The hourly check got no usable answer: what is known already still holds.
@@ -262,15 +281,23 @@ impl HubApp {
             Action::Refresh => self.refresh(),
             Action::Install(id) => self.start_job(id),
             Action::Update(id) => match self.card(id) {
-                Some(card) if card.folder_to_ask_for().is_some() => card.asking = true,
+                Some(card) if card.folder_to_ask_for().is_some() => {
+                    card.asking = Some(Question::Replace);
+                }
                 _ => self.start_job(id),
             },
             Action::ConfirmUpdate(id) => self.start_job(id),
             Action::Decline(id) => {
                 if let Some(card) = self.card(id) {
-                    card.asking = false;
+                    card.asking = None;
                 }
             }
+            Action::Remove(id) => {
+                if let Some(card) = self.card(id) {
+                    card.asking = Some(Question::Remove);
+                }
+            }
+            Action::ConfirmRemove(id) => self.start_removal(id),
             Action::Cancel(id) => self.cancel(id),
             Action::Start(id) => self.start_app(id),
             // A job must find the app where it was when it began.
@@ -283,6 +310,11 @@ impl HubApp {
                 }
             }
             Action::OpenFolder(id) => self.open_folder(id),
+            Action::ShowVersions(id) => {
+                if let Some(repo) = self.card(id).map(|c| c.info.repo) {
+                    self.open(format!("https://github.com/{repo}/releases"));
+                }
+            }
             Action::UpdateAll => self.update_all(),
             Action::ChangeLook => {
                 let light = self.reply.ctx.theme() == egui::Theme::Dark;
@@ -301,9 +333,10 @@ impl HubApp {
             card.installed = None;
             card.latest = None;
             card.message = None;
-            card.asking = false;
+            card.asking = None;
         }
         self.notice = None;
+        self.unanswered += self.services.computer.checked().count();
         refresh(
             self.services.source.clone(),
             self.services.computer.clone(),
@@ -311,10 +344,37 @@ impl HubApp {
         );
     }
 
-    /// Asks for new releases if the last time is long ago; `now` is egui's clock.
+    /// Tells the user on the desktop about new builds, once all answers are there and unless
+    /// the user has the window in front.
+    fn tell_news(&mut self, ctx: &egui::Context) {
+        if self.unanswered > 0 {
+            return;
+        }
+        let env = &self.services.computer.env;
+        let mut news = Vec::new();
+        for card in self.cards.iter().chain(&self.own) {
+            let Some(build) = card.new_build(env) else {
+                continue;
+            };
+            if self.known.insert(card.info.id, build) != Some(build) {
+                news.push(format!("{} build {build}", card.info.name));
+            }
+        }
+        let in_front = ctx.input(|i| i.raw.focused && i.raw.viewport().minimized != Some(true));
+        if news.is_empty() || in_front {
+            return;
+        }
+        let attention = egui::UserAttentionType::Informational;
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(attention));
+        let title = format!("New: {}", news.join(", "));
+        tell(self.services.installer.clone(), title, OPEN_THE_HUB);
+    }
+
+    /// Asks for new releases if the last time is long ago; `now`: seconds since `opened`.
     fn check_hourly(&mut self, now: f64) {
         if now >= self.next_check {
             self.next_check = now + CHECK_INTERVAL;
+            self.unanswered += self.services.computer.checked().count();
             let services = &self.services;
             check_releases(
                 services.source.clone(),
@@ -339,7 +399,9 @@ impl HubApp {
         };
         card.message = None;
         let asked = std::mem::take(&mut card.asking);
-        let agreed = card.folder_to_ask_for().filter(|_| asked);
+        let agreed = card
+            .folder_to_ask_for()
+            .filter(|_| asked == Some(Question::Replace));
         let agreed = agreed.map(Path::to_path_buf);
         let info = card.info;
         let progress = Arc::new(Progress::default());
@@ -350,6 +412,22 @@ impl HubApp {
         } else {
             install(installer, computer, info, release, progress, agreed, reply);
         }
+    }
+
+    /// Removes `id` in the background if its card asked for it, unless a job runs already.
+    fn start_removal(&mut self, id: AppId) {
+        let (services, reply) = (self.services.clone(), self.reply.clone());
+        let busy = self.job.is_some();
+        let Some(card) = self.card(id).filter(|c| !busy && c.can_remove()) else {
+            return;
+        };
+        if card.asking.take() != Some(Question::Remove) {
+            return;
+        }
+        card.message = None;
+        let info = card.info;
+        self.job = Some((id, Arc::new(Progress::removal())));
+        remove(services.installer, services.computer, info, reply);
     }
 
     /// Starts the installed app `id`.
@@ -382,9 +460,13 @@ impl HubApp {
     }
 
     /// What has to go on even while the window is minimized: taking in results, which starts
-    /// the next waiting update, and guarding against closing.
+    /// the next waiting update, looking for new builds, and guarding against closing.
     fn step(&mut self, ctx: &egui::Context) {
+        let now = self.opened.elapsed().as_secs_f64();
+        self.check_hourly(now);
+        ctx.request_repaint_after(Duration::from_secs_f64((self.next_check - now).max(0.0)));
         self.drain();
+        self.tell_news(ctx);
         self.guard_close(ctx);
     }
 
@@ -399,7 +481,7 @@ impl HubApp {
         }
         if let Some((_, progress)) = &self.job {
             progress.cancel();
-            if progress.stage() == Stage::Installing {
+            if progress.stage() != Stage::Downloading {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.notice = Some(NOT_NOW.to_owned());
             }
@@ -416,19 +498,23 @@ impl HubApp {
                 Some(Installed::Installed { dir, .. }) => Some(dir.clone()),
                 _ => None,
             });
-        let Some(dir) = dir else {
-            return;
-        };
+        if let Some(dir) = dir {
+            self.open(&dir);
+        }
+    }
+
+    /// Opens a folder in the file manager, or a web page in the browser.
+    fn open(&mut self, what: impl AsRef<std::ffi::OsStr>) {
         let opener = match Platform::current() {
             Platform::Windows => "explorer",
             Platform::Linux => "xdg-open",
         };
-        match std::process::Command::new(opener).arg(&dir).spawn() {
+        match std::process::Command::new(opener).arg(what).spawn() {
             // Waited for off the UI thread, so no finished process is left behind.
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
             }
-            Err(e) => self.notice = Some(format!("The folder could not be opened: {e}")),
+            Err(e) => self.notice = Some(format!("It could not be opened: {e}")),
         }
     }
 
@@ -462,9 +548,6 @@ impl eframe::App for HubApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let now = ctx.input(|i| i.time);
-        self.check_hourly(now);
-        ctx.request_repaint_after(Duration::from_secs_f64(self.next_check - now));
         if self.job.is_some() {
             ctx.request_repaint_after(PROGRESS_INTERVAL);
         }
@@ -539,11 +622,44 @@ mod tests {
             Err(JobError::Running("Musiton.exe".to_owned()))
         }
 
+        fn remove(&self, _: &Computer, _: &'static AppInfo) -> Result<(), JobError> {
+            Ok(())
+        }
+
         fn start(&self, program: &Path) -> std::io::Result<()> {
             if program.ends_with("creative-hub.exe") {
                 return Ok(());
             }
             Err(std::io::Error::other("no"))
+        }
+
+        fn tell(&self, _: &str, _: &str) {}
+    }
+
+    /// Hands on what is told on the desktop.
+    struct Teller(mpsc::Sender<String>);
+
+    impl Installer for Teller {
+        fn install(
+            &self,
+            _: &Computer,
+            _: &'static AppInfo,
+            _: &Release,
+            _: &Progress,
+        ) -> Result<(), JobError> {
+            Err(JobError::Cancelled)
+        }
+
+        fn remove(&self, _: &Computer, _: &'static AppInfo) -> Result<(), JobError> {
+            Ok(())
+        }
+
+        fn start(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn tell(&self, title: &str, _: &str) {
+            self.0.send(title.to_owned()).unwrap();
         }
     }
 
@@ -562,12 +678,13 @@ mod tests {
             installed: Some(portable(Some(41))),
             latest: Some(Ok(release(Some(42), None))),
             message: Some("old".to_owned()),
-            asking: false,
+            asking: None,
         }];
         // The results of the first check are not wanted here.
         let (tx, rx) = mpsc::channel();
         app.reply.tx = tx;
         app.rx = rx;
+        app.unanswered = 0;
         app
     }
 
@@ -639,17 +756,46 @@ mod tests {
 
         app.execute(Action::UpdateAll);
         app.execute(Action::Update(id));
-        assert!(app.job.is_none() && app.cards[0].asking);
+        assert!(app.job.is_none() && app.cards[0].asking == Some(Question::Replace));
         app.execute(Action::Decline(id));
-        assert!(!app.cards[0].asking);
+        assert_eq!(app.cards[0].asking, None);
 
         app.execute(Action::Update(id));
         app.execute(Action::ConfirmUpdate(id));
-        assert!(!app.cards[0].asking);
+        assert_eq!(app.cards[0].asking, None);
         while app.job.is_some() {
             take_next(&mut app);
         }
         assert!(computer.store().settings().folder_agreed(id));
+    }
+
+    #[test]
+    fn an_app_is_removed_only_after_the_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        let remove = [Action::Remove(id), Action::ConfirmRemove(id)];
+        // A portable copy is not removed at all.
+        remove.iter().for_each(|action| app.execute(*action));
+        assert!(app.job.is_none());
+        app.cards[0].asking = None;
+        app.cards[0].installed = Some(Installed::Installed {
+            dir: tmp.path().to_path_buf(),
+            build: Some(41),
+            kind: InstallKind::Setup,
+        });
+        app.execute(Action::ConfirmRemove(id));
+        assert!(app.job.is_none(), "nobody asked");
+        remove.iter().for_each(|action| app.execute(*action));
+        assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Removing));
+        // The window stays open, and nothing else starts.
+        let commands = minimized_round(&mut app, true);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        while app.job.is_some() {
+            take_next(&mut app);
+        }
+        assert_eq!(app.cards[0].installed, Some(Installed::NotInstalled));
+        assert_eq!(app.cards[0].message, None);
     }
 
     #[test]
@@ -671,12 +817,12 @@ mod tests {
     fn another_folder_takes_the_question_away() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
-        app.cards[0].asking = true;
+        app.cards[0].asking = Some(Question::Remove);
         for (installed, asking) in [(portable(Some(41)), true), (portable(Some(40)), false)] {
             let msg = Msg::Local(AppId::Musiton, installed);
             app.reply.tx.send(msg).unwrap();
             app.drain();
-            assert_eq!(app.cards[0].asking, asking);
+            assert_eq!(app.cards[0].asking.is_some(), asking);
         }
     }
 
@@ -693,6 +839,34 @@ mod tests {
         while app.cards[0].latest != Some(Err(FetchError::NoRelease)) {
             take_next(&mut app);
         }
+    }
+
+    #[test]
+    fn new_builds_are_told_once_and_only_in_the_background() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let (tx, told) = mpsc::channel();
+        app.services.installer = Arc::new(Teller(tx));
+        let ctx = app.reply.ctx.clone();
+        // Not before every app has answered.
+        app.unanswered = 1;
+        assert!(minimized_round(&mut app, false).is_empty());
+        let answer = |app: &mut HubApp, build| {
+            let latest = Ok(release(Some(build), None));
+            let msg = Msg::Latest(AppId::Musiton, latest);
+            app.reply.tx.send(msg).unwrap();
+        };
+        answer(&mut app, 42);
+        assert_eq!(minimized_round(&mut app, false).len(), 1);
+        assert_eq!(told.recv().unwrap(), "New: Musiton build 42");
+        assert!(minimized_round(&mut app, false).is_empty());
+        // What came while the window was in front is not told later.
+        answer(&mut app, 43);
+        let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.step(ctx));
+        assert!(minimized_round(&mut app, false).is_empty());
+        answer(&mut app, 44);
+        minimized_round(&mut app, false);
+        assert_eq!(told.recv().unwrap(), "New: Musiton build 44");
     }
 
     #[test]
@@ -780,7 +954,7 @@ mod tests {
             installed: Some(portable(Some(41))),
             latest: Some(Ok(release(Some(42), None))),
             message: None,
-            asking: false,
+            asking: None,
         });
         app
     }

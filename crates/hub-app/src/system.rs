@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use hub_core::catalog::AppInfo;
-use hub_core::command::CommandLine;
+use hub_core::catalog::{AppInfo, Platform};
+use hub_core::command::{desktop_message, CommandLine};
 use hub_core::release::Release;
 use hub_core::running::Process;
 
 use crate::computer::Computer;
-use crate::job::{install, Installer, JobError, Progress, System};
+use crate::job::{install, remove, system_root, Installer, JobError, Progress, System};
 
 /// How long the server may stay silent.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -48,7 +48,9 @@ impl System for RealSystem {
     fn processes(&self) -> std::io::Result<Vec<Process>> {
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
         let mut system = sysinfo::System::new().map_err(std::io::Error::other)?;
-        let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
+        let kind = ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always);
         system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         // The hub itself runs, so an empty list means that it could not be read.
         if system.processes().is_empty() {
@@ -64,6 +66,7 @@ impl System for RealSystem {
             .map(|p| Process {
                 name: p.name().to_string_lossy().into_owned(),
                 program: p.exe().map(PathBuf::from),
+                args: p.cmd().iter().skip(1).cloned().collect(),
             })
             .collect())
     }
@@ -130,6 +133,10 @@ impl Installer for RealSystem {
         install(self, computer, app, release, progress)
     }
 
+    fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError> {
+        remove(self, computer, app)
+    }
+
     fn start(&self, program: &Path) -> std::io::Result<()> {
         let mut run = Command::new(program);
         run.stdin(Stdio::null())
@@ -150,6 +157,12 @@ impl Installer for RealSystem {
         std::thread::spawn(move || child.wait());
         Ok(())
     }
+
+    fn tell(&self, title: &str, text: &str) {
+        let command = desktop_message(Platform::current(), title, text, &system_root());
+        // Without it the user sees the news when they open the window.
+        let _ = self.run(&command);
+    }
 }
 
 #[cfg(test)]
@@ -168,11 +181,16 @@ mod tests {
     fn running_programs_are_listed_with_their_file() {
         let cat = Path::new("/bin/cat").canonicalize().unwrap();
         // Waits for input until it is killed.
-        let mut child = Command::new(&cat).stdin(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(&cat)
+            .arg("-u")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
         let list = RealSystem::default().processes().unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(list.iter().any(|p| p.program.as_ref() == Some(&cat)));
+        let found = |p: &&Process| p.program.as_ref() == Some(&cat) && p.args == ["-u"];
+        assert!(list.iter().find(found).is_some());
     }
 
     #[cfg(unix)]

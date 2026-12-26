@@ -19,7 +19,7 @@ pub enum Msg {
     Local(AppId, Installed),
     /// The newest release of an app.
     Latest(AppId, Result<Release, FetchError>),
-    /// An install or update ended.
+    /// An install, update or removal ended.
     JobDone(AppId, Result<(), JobError>),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
@@ -94,6 +94,20 @@ pub fn install(
     });
 }
 
+/// Removes `app`.
+pub fn remove(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let result = installer.remove(&computer, app);
+        reply.send(Msg::Local(app.id, computer.detect(app)));
+        reply.send(Msg::JobDone(app.id, result));
+    });
+}
+
 /// Updates the hub itself and starts it again.
 pub fn update_hub(
     installer: Arc<dyn Installer>,
@@ -123,6 +137,11 @@ pub fn update_hub(
             }
         }
     });
+}
+
+/// Shows a message on the desktop.
+pub fn tell(installer: Arc<dyn Installer>, title: String, text: &'static str) {
+    std::thread::spawn(move || installer.tell(&title, text));
 }
 
 /// Remembers whether the window of `ctx` has the light look.

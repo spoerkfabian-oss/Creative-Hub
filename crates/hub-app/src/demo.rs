@@ -23,6 +23,18 @@ pub struct DemoInstaller {
     pub pause: Duration,
 }
 
+/// Refuses a folder that is not the demo's, whatever the settings say: the demo must not touch
+/// a real app.
+fn check_own(computer: &Computer, dir: &Path) -> Result<(), JobError> {
+    let own = [&computer.env.local_app_data, &computer.env.program_files];
+    if own.into_iter().flatten().any(|base| dir.starts_with(base)) {
+        return Ok(());
+    }
+    Err(JobError::Other(
+        "The demo changes only its own made-up apps".to_owned(),
+    ))
+}
+
 impl Installer for DemoInstaller {
     fn install(
         &self,
@@ -43,13 +55,7 @@ impl Installer for DemoInstaller {
             Installed::NotInstalled => candidate_dirs(app, &computer.env, None).pop(),
         };
         if let Some(dir) = dir {
-            // Whatever the settings say: the demo must not touch a real app.
-            let own = [&computer.env.local_app_data, &computer.env.program_files];
-            if !own.into_iter().flatten().any(|base| dir.starts_with(base)) {
-                return Err(JobError::Other(
-                    "The demo changes only its own made-up apps".to_owned(),
-                ));
-            }
+            check_own(computer, &dir)?;
             install(&dir, app.exe_windows).map_err(PackageError::Io)?;
             if let Some(build) = release.version.build {
                 std::fs::write(dir.join("build.txt"), format!("{build}\n"))
@@ -59,9 +65,20 @@ impl Installer for DemoInstaller {
         Ok(())
     }
 
+    fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError> {
+        std::thread::sleep(self.pause * 20);
+        if let Installed::Installed { dir, .. } = computer.detect(app) {
+            check_own(computer, &dir)?;
+            std::fs::remove_file(dir.join(app.exe_windows)).map_err(PackageError::Io)?;
+        }
+        Ok(())
+    }
+
     fn start(&self, _program: &Path) -> io::Result<()> {
         Err(io::Error::other("this is only the demo"))
     }
+
+    fn tell(&self, _title: &str, _text: &str) {}
 }
 
 /// The folder "Locate…" gives for `app` in the demo: an old portable copy. The user is not
@@ -187,6 +204,7 @@ mod tests {
         assert!(demo
             .install(&computer, ambiton, &release, &Progress::default())
             .is_err());
+        assert!(demo.remove(&computer, ambiton).is_err());
         let program = std::fs::read_to_string(real.join("Ambiton.exe")).unwrap();
         assert_eq!(program, "mine");
     }
