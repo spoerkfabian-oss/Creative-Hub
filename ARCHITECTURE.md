@@ -70,5 +70,9 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     says so.
 12. An app is never replaced while it runs. The one exception is a process that works without a window
     and goes on as the new version by itself (`AppInfo::background`, SysMon; owner decision 2026-12-26).
-13. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+13. Removing is a job too: only setup and package installs, after a question on the card, with the
+    app's own uninstaller or the package manager. A folder without an uninstaller is left alone.
+14. New builds are told on the desktop once every answer of a check is there, each build once, and
+    not while the window is in front.
+15. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.
