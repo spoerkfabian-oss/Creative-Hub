@@ -11,7 +11,7 @@ use hub_core::release::Release;
 use hub_core::running::Process;
 
 use crate::computer::Computer;
-use crate::job::{install, remove, system_root, Installer, JobError, Progress, System};
+use crate::job::{closed, install, remove, system_root, Installer, JobError, Progress, System};
 
 /// How long the server may stay silent.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -135,6 +135,10 @@ impl Installer for RealSystem {
 
     fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError> {
         remove(self, computer, app)
+    }
+
+    fn closed(&self, computer: &Computer, app: &AppInfo) -> bool {
+        closed(self, computer, app)
     }
 
     fn start(&self, program: &Path) -> std::io::Result<()> {

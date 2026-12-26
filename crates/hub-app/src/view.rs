@@ -53,6 +53,14 @@ pub enum Action {
     InstallOlder(AppId, u64),
     /// Show all versions of the app on GitHub.
     ShowVersions(AppId),
+    /// Let the user choose several apps to install.
+    ChooseApps,
+    /// Choose the app, or not any more.
+    Choose(AppId),
+    /// Install the chosen apps.
+    InstallChosen,
+    /// Choose no apps after all.
+    StopChoosing,
     /// Update every app that has an update.
     UpdateAll,
     /// Change between the light and the dark look.
@@ -89,6 +97,8 @@ pub struct AppCard {
     pub builds: Option<Vec<Release>>,
     /// The build the user does not want, because they went back to an older one.
     pub skipped: Option<u64>,
+    /// The program that has to be closed before the hub can install; it waits for that.
+    pub closing: Option<String>,
 }
 
 /// The running install, update or removal; there is at most one.
@@ -115,6 +125,7 @@ impl AppCard {
             asking: None,
             builds: None,
             skipped: None,
+            closing: None,
         }
     }
 
@@ -191,6 +202,29 @@ impl AppCard {
         }
     }
 
+    /// Whether the card offers "Download & install".
+    pub fn can_install(&self, env: &Env) -> bool {
+        self.installed == Some(Installed::NotInstalled) && self.fitting_asset(env).is_some()
+    }
+
+    /// The releases an update brings, newest first: also those the user missed, once they are
+    /// known.
+    fn changes(&self) -> Vec<&Release> {
+        let Some(newest) = self.release() else {
+            return Vec::new();
+        };
+        let installed = match &self.installed {
+            Some(Installed::Installed { build, .. }) => *build,
+            _ => None,
+        };
+        let missed = self.builds.iter().flatten().filter(|r| {
+            installed.is_some()
+                && r.version.build > installed
+                && r.version.build < newest.version.build
+        });
+        std::iter::once(newest).chain(missed).collect()
+    }
+
     /// Whether the card offers "Update".
     pub fn can_update(&self, env: &Env) -> bool {
         self.wants_update() && self.fitting_asset(env).is_some()
@@ -235,6 +269,8 @@ pub struct Jobs<'a> {
     pub running: Option<JobView>,
     /// Apps that are updated after it.
     pub waiting: &'a [AppId],
+    /// The apps chosen so far, while the user chooses several to install.
+    pub chosen: Option<&'a [AppId]>,
 }
 
 /// Draws the window's top row; returns the actions the user triggered this frame.
@@ -319,7 +355,13 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
             }
             if !heading.is_empty() {
                 ui.add_space(4.0);
-                ui.weak(heading);
+                ui.horizontal(|ui| {
+                    ui.weak(heading);
+                    if heading == "Available" {
+                        let count = cards.iter().filter(|c| c.can_install(env)).count();
+                        choice_ui(ui, count, jobs, &mut actions);
+                    }
+                });
                 ui.add_space(4.0);
             }
             for card in cards {
@@ -329,6 +371,32 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
         }
     });
     actions
+}
+
+/// The buttons for installing several of the `count` apps that can be installed.
+fn choice_ui(ui: &mut egui::Ui, count: usize, jobs: Jobs<'_>, actions: &mut Vec<Action>) {
+    let busy = jobs.running.is_some();
+    match jobs.chosen {
+        Some(chosen) => {
+            let text = match chosen.len() {
+                1 => "Install 1 app".to_owned(),
+                n => format!("Install {n} apps"),
+            };
+            if look::main_button(ui, !busy && !chosen.is_empty(), &text).clicked() {
+                actions.push(Action::InstallChosen);
+            }
+            if ui.button("Cancel").clicked() {
+                actions.push(Action::StopChoosing);
+            }
+        }
+        None if count > 1 => {
+            let button = egui::Button::new("Install several…");
+            if ui.add_enabled(!busy, button).clicked() {
+                actions.push(Action::ChooseApps);
+            }
+        }
+        None => {}
+    }
 }
 
 /// The installed build of the hub if it is newer than the running `build`.
@@ -445,7 +513,15 @@ fn card_text_ui(
         ui.label(look::title(card.info.name));
         if free && !remove && !older && replace.is_none() {
             let right = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(right, |ui| buttons_ui(ui, card, env, busy, actions));
+            ui.with_layout(right, |ui| match jobs.chosen {
+                Some(chosen) if card.can_install(env) => {
+                    let mut ticked = chosen.contains(&id);
+                    if ui.checkbox(&mut ticked, "Install").changed() {
+                        actions.push(Action::Choose(id));
+                    }
+                }
+                _ => buttons_ui(ui, card, env, busy, actions),
+            });
         }
     });
     ui.weak(card.info.description);
@@ -491,12 +567,21 @@ fn card_text_ui(
             }
         });
     }
+    if let (Some(program), true) = (&card.closing, free) {
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Goes on as soon as you close {program}; keep Creative Hub open"
+            ));
+            if ui.button("Cancel").clicked() {
+                actions.push(Action::Cancel(id));
+            }
+        });
+    }
     if card.can_update(env) {
         news_ui(ui, card);
     }
-    let installable =
-        card.installed == Some(Installed::NotInstalled) && card.fitting_asset(env).is_some();
-    if let (Some(hint), true) = (card.info.hint, installable || card.can_update(env)) {
+    let offered = card.can_install(env) || card.can_update(env);
+    if let (Some(hint), true) = (card.info.hint, offered) {
         ui.weak(hint);
     }
     if let Some(message) = &card.message {
@@ -535,9 +620,9 @@ fn older_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &
     }
 }
 
-/// What is new in the newest release, if it says so.
+/// What is new in the newest release and in those the user missed, if they say so.
 fn news_ui(ui: &mut egui::Ui, card: &AppCard) {
-    if let Some(release) = card.release().filter(|r| !r.notes.is_empty()) {
+    for release in card.changes().iter().filter(|r| !r.notes.is_empty()) {
         ui.label(format!("New in {}:", release.version.label()));
         ui.weak(&release.notes);
     }
@@ -798,6 +883,7 @@ pub(crate) mod tests {
             asking: None,
             builds: None,
             skipped: None,
+            closing: None,
         }
     }
 
@@ -816,7 +902,11 @@ pub(crate) mod tests {
         let env = env();
         let mut harness = Harness::new_ui_state(
             move |ui, actions: &mut Vec<Action>| {
-                let jobs = Jobs { running, waiting };
+                let jobs = Jobs {
+                    running,
+                    waiting,
+                    chosen: None,
+                };
                 actions.extend(header_ui(ui, &cards, &env, jobs, false));
                 actions.extend(hub_ui(ui, &cards, &env, jobs));
             },
@@ -881,6 +971,70 @@ pub(crate) mod tests {
         card.builds = Some(Vec::new());
         let harness = run(vec![card], Some("Close"));
         assert_eq!(harness.state(), &vec![Action::Decline(id)]);
+    }
+
+    #[test]
+    fn missed_builds_are_news_too() {
+        let mut card = card(Some(portable(Some(41))), Some(Ok(release(Some(44), None))));
+        card.builds = Some(
+            [45, 44, 43, 42, 41, 40]
+                .map(|b| release(Some(b), None))
+                .to_vec(),
+        );
+        let harness = run(vec![card.clone()], None);
+        let shown = |b: u64| {
+            harness
+                .query_by_label(&format!("New in build {b}:"))
+                .is_some()
+        };
+        let shown: Vec<_> = (40..46).filter(|b| shown(*b)).collect();
+        assert_eq!(shown, [42, 43, 44]);
+        // Without a known build nobody can say what was missed.
+        card.installed = Some(portable(None));
+        assert_eq!(card.changes().len(), 1);
+    }
+
+    #[test]
+    fn several_apps_can_be_chosen() {
+        let free = card(
+            Some(Installed::NotInstalled),
+            Some(Ok(release(Some(42), None))),
+        );
+        let harness = run(vec![free.clone(), free.clone()], Some("Install several…"));
+        assert_eq!(harness.state(), &vec![Action::ChooseApps]);
+        let single = run(vec![free.clone()], None);
+        assert!(single.query_by_label("Install several…").is_none());
+
+        let id = AppId::Musiton;
+        for (label, action) in [
+            ("Install", Action::Choose(id)),
+            ("Install 1 app", Action::InstallChosen),
+            ("Cancel", Action::StopChoosing),
+        ] {
+            let (free, env) = (free.clone(), env());
+            let mut harness = Harness::new_ui_state(
+                move |ui, actions: &mut Vec<Action>| {
+                    let jobs = Jobs {
+                        chosen: Some(&[AppId::Musiton]),
+                        ..Jobs::default()
+                    };
+                    actions.extend(hub_ui(ui, std::slice::from_ref(&free), &env, jobs));
+                },
+                Vec::new(),
+            );
+            harness.get_by_label(label).click();
+            harness.run_steps(3);
+            assert_eq!(harness.state(), &vec![action]);
+        }
+    }
+
+    #[test]
+    fn a_card_says_what_it_waits_for() {
+        let mut card = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+        card.closing = Some("Musiton.exe".to_owned());
+        let harness = run(vec![card], Some("Cancel"));
+        harness.get_by_label("Goes on as soon as you close Musiton.exe; keep Creative Hub open");
+        assert_eq!(harness.state(), &vec![Action::Cancel(AppId::Musiton)]);
     }
 
     #[test]
@@ -1233,6 +1387,7 @@ pub(crate) mod tests {
         let jobs = Jobs {
             running,
             waiting: &[],
+            chosen: None,
         };
         assert!(hub_has_news(&own, 41, jobs));
         let env = env();

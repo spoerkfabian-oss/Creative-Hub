@@ -23,6 +23,8 @@ pub enum Msg {
     Builds(AppId, Result<Vec<Release>, FetchError>),
     /// An install, update or removal ended.
     JobDone(AppId, Result<(), JobError>),
+    /// Whether an app whose update waits for that is closed now.
+    Closed(AppId, bool),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
     /// Something else did not work; shown on the app's card.
@@ -155,6 +157,18 @@ pub fn update_hub(
                 reply.send(Msg::JobDone(HUB.id, Err(e)));
             }
         }
+    });
+}
+
+/// Looks whether `app` is closed.
+pub fn look_closed(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        reply.send(Msg::Closed(app.id, installer.closed(&computer, app)));
     });
 }
 

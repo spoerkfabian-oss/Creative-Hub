@@ -11,15 +11,15 @@ use hub_core::release::Release;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
-use crate::job::{Installer, Progress, Stage};
+use crate::job::{Installer, JobError, Progress, Stage};
 use crate::look;
 use crate::view::{
     header_ui, hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs, Question,
 };
 use crate::window_bar;
 use crate::worker::{
-    check_releases, install, list_builds, locate, refresh, remove, save_frame, save_look, start,
-    tell, update_hub, Decision, FolderPicker, Msg, Reply,
+    check_releases, install, list_builds, locate, look_closed, refresh, remove, save_frame,
+    save_look, start, tell, update_hub, Decision, FolderPicker, Msg, Reply,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -34,6 +34,9 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// How often the open window asks for new releases by itself, in seconds. GitHub allows 60
 /// requests per hour; one check needs one per app.
 const CHECK_INTERVAL: f64 = 3600.0;
+
+/// How often the hub looks whether an app that it waits for is closed, in seconds.
+const CLOSED_INTERVAL: f64 = 5.0;
 
 /// Frames to wait for all checks before a screenshot is taken anyway.
 const SCREENSHOT_MAX_FRAMES: u32 = 600;
@@ -64,6 +67,16 @@ pub struct HubApp {
     rx: mpsc::Receiver<Msg>,
     job: Option<(AppId, Arc<Progress>)>,
     batch: Option<Batch>,
+    /// What the running job installs.
+    installing: Option<Pending>,
+    /// Installs that wait until their apps are closed.
+    pending: Vec<Pending>,
+    /// When to look for closed apps again, in seconds since `opened`.
+    next_look: f64,
+    /// The apps chosen so far, while the user chooses several to install.
+    chosen: Option<Vec<AppId>>,
+    /// The newest builds for which the missed ones were asked for.
+    listed: HashMap<AppId, u64>,
     /// The updated hub has started; this one only closes.
     closing: bool,
     notice: Option<String>,
@@ -80,9 +93,18 @@ pub struct HubApp {
     screenshot: Option<Screenshot>,
 }
 
-/// A running "Update all".
+/// An install that waits until the app is closed.
+struct Pending {
+    id: AppId,
+    /// The chosen older release and the build not wanted any more (`None` = the newest).
+    older: Option<(Release, u64)>,
+}
+
+/// Several installs or updates, one after the other.
 #[derive(Debug, Default)]
 struct Batch {
+    /// The apps are new on this computer.
+    new: bool,
     /// Apps still to be updated, in order.
     waiting: Vec<AppId>,
     updated: usize,
@@ -92,9 +114,10 @@ struct Batch {
 impl Batch {
     /// What the window says at the end.
     fn summary(&self) -> String {
+        let done = if self.new { "installed" } else { "updated" };
         let updated = match self.updated {
-            1 => "1 app updated".to_owned(),
-            n => format!("{n} apps updated"),
+            1 => format!("1 app {done}"),
+            n => format!("{n} apps {done}"),
         };
         match self.failed {
             0 => updated,
@@ -141,6 +164,11 @@ impl HubApp {
             rx,
             job: None,
             batch: None,
+            installing: None,
+            pending: Vec::new(),
+            next_look: 0.0,
+            chosen: None,
+            listed: HashMap::new(),
             closing: false,
             notice: None,
             opened: Instant::now(),
@@ -181,11 +209,16 @@ impl HubApp {
                 | Msg::Latest(id, _)
                 | Msg::Builds(id, _)
                 | Msg::JobDone(id, _)
+                | Msg::Closed(id, _)
                 | Msg::Problem(id, _) => *id,
                 Msg::HubUpdated => AppId::Hub,
             };
             let skipped = match &msg {
                 Msg::JobDone(..) => self.services.computer.store().settings().skipped(id),
+                _ => None,
+            };
+            let installing = match &msg {
+                Msg::JobDone(..) => self.installing.take(),
                 _ => None,
             };
             let Some(card) = self.card(id) else {
@@ -214,8 +247,19 @@ impl HubApp {
                 Msg::JobDone(_, result) => {
                     card.skipped = skipped.filter(|_| result.is_ok()).or(card.skipped);
                     let updated = result.is_ok();
-                    card.message = result.err().map(|e| e.to_string());
+                    match (result, installing) {
+                        (Err(JobError::Running(program)), Some(pending)) => {
+                            card.closing = Some(program);
+                            self.pending.push(pending);
+                        }
+                        (result, _) => card.message = result.err().map(|e| e.to_string()),
+                    }
                     self.job_ended(updated);
+                }
+                Msg::Closed(_, closed) => {
+                    if closed && self.job.is_none() {
+                        self.go_on(id);
+                    }
                 }
                 Msg::HubUpdated => {
                     // Without a job nothing holds the window open.
@@ -269,18 +313,33 @@ impl HubApp {
             return;
         }
         let env = &self.services.computer.env;
-        let waiting: Vec<AppId> = self
-            .cards
-            .iter()
-            .filter(|c| c.in_update_all(env))
-            .map(|c| c.info.id)
-            .collect();
+        let updates = self.cards.iter().filter(|c| c.in_update_all(env));
+        let waiting = updates.map(|c| c.info.id).collect();
+        self.start_batch(waiting, false);
+    }
+
+    /// Installs the chosen apps, one after the other.
+    fn install_chosen(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        let chosen = self.chosen.take().unwrap_or_default();
+        let env = &self.services.computer.env;
+        let apps = self.cards.iter().filter(|c| c.can_install(env));
+        let apps = apps.map(|c| c.info.id).filter(|id| chosen.contains(id));
+        let waiting = apps.collect();
+        self.start_batch(waiting, true);
+    }
+
+    /// Installs the newest releases of the apps `waiting`; `new`: they are not installed yet.
+    fn start_batch(&mut self, waiting: Vec<AppId>, new: bool) {
         if waiting.is_empty() {
             return;
         }
         self.notice = None;
         self.batch = Some(Batch {
             waiting,
+            new,
             ..Batch::default()
         });
         self.next_in_batch();
@@ -294,6 +353,7 @@ impl HubApp {
                 if let Some(batch) = &mut self.batch {
                     batch.waiting.retain(|w| *w != id);
                 }
+                self.forget_pending(id);
             }
         }
     }
@@ -352,6 +412,22 @@ impl HubApp {
                 }
             }
             Action::UpdateAll => self.update_all(),
+            Action::ChooseApps => {
+                let env = &self.services.computer.env;
+                let apps = self.cards.iter().filter(|c| c.can_install(env));
+                self.chosen = Some(apps.map(|c| c.info.id).collect());
+            }
+            Action::Choose(id) => {
+                if let Some(chosen) = &mut self.chosen {
+                    let before = chosen.len();
+                    chosen.retain(|c| *c != id);
+                    if chosen.len() == before {
+                        chosen.push(id);
+                    }
+                }
+            }
+            Action::InstallChosen => self.install_chosen(),
+            Action::StopChoosing => self.chosen = None,
             Action::ChangeLook => {
                 let light = self.reply.ctx.theme() == egui::Theme::Dark;
                 look::set_light(&self.reply.ctx, light);
@@ -426,6 +502,63 @@ impl HubApp {
         }
     }
 
+    /// Asks once for the builds between the installed and the newest one, to show what is new
+    /// in them too.
+    fn ask_for_missed(&mut self) {
+        let env = &self.services.computer.env;
+        for card in self.cards.iter().chain(&self.own) {
+            let (Some(newest), Some(Installed::Installed { build, .. })) =
+                (card.new_build(env), &card.installed)
+            else {
+                continue;
+            };
+            let id = card.info.id;
+            let missed = build.is_some_and(|b| b + 1 < newest);
+            if missed && self.listed.insert(id, newest) != Some(newest) {
+                let source = self.services.source.clone();
+                list_builds(source, card.info, self.reply.clone());
+            }
+        }
+    }
+
+    /// Looks now and then whether the apps that installs wait for are closed.
+    fn look_for_closed(&mut self, now: f64) {
+        if self.pending.is_empty() || self.job.is_some() {
+            return;
+        }
+        if now >= self.next_look {
+            self.next_look = now + CLOSED_INTERVAL;
+            for card in &self.cards {
+                if self.pending.iter().any(|p| p.id == card.info.id) {
+                    let services = self.services.clone();
+                    let (installer, computer) = (services.installer, services.computer);
+                    look_closed(installer, computer, card.info, self.reply.clone());
+                }
+            }
+        }
+        let wait = Duration::from_secs_f64((self.next_look - now).max(0.0));
+        self.reply.ctx.request_repaint_after(wait);
+    }
+
+    /// Goes on with the install of `id` that waited until the app was closed.
+    fn go_on(&mut self, id: AppId) {
+        let Some(at) = self.pending.iter().position(|p| p.id == id) else {
+            return;
+        };
+        match self.pending[at].older.clone() {
+            Some((release, skip)) => self.start_install(id, release, Some(skip)),
+            None => self.start_job(id),
+        }
+    }
+
+    /// Lets the install of `id` wait no longer.
+    fn forget_pending(&mut self, id: AppId) {
+        self.pending.retain(|p| p.id != id);
+        if let Some(card) = self.card(id) {
+            card.closing = None;
+        }
+    }
+
     /// Installs or updates `id` in the background, unless a job runs already. A folder the user
     /// had to be asked for counts as allowed only if the card asked.
     fn start_job(&mut self, id: AppId) {
@@ -454,6 +587,7 @@ impl HubApp {
         if self.job.is_some() {
             return;
         }
+        self.forget_pending(id);
         let (services, reply) = (self.services.clone(), self.reply.clone());
         let Some(card) = self.card(id) else {
             return;
@@ -467,6 +601,8 @@ impl HubApp {
         let info = card.info;
         let progress = Arc::new(Progress::default());
         self.job = Some((id, progress.clone()));
+        let older = skip.map(|build| (release.clone(), build));
+        self.installing = Some(Pending { id, older });
         let (installer, computer) = (services.installer, services.computer);
         if id == AppId::Hub {
             update_hub(installer, computer, release, progress, reply);
@@ -490,6 +626,7 @@ impl HubApp {
         }
         card.message = None;
         let info = card.info;
+        self.forget_pending(id);
         self.job = Some((id, Arc::new(Progress::removal())));
         remove(services.installer, services.computer, info, reply);
     }
@@ -508,9 +645,13 @@ impl HubApp {
         }
     }
 
-    /// The apps that wait for their update.
-    fn waiting(&self) -> &[AppId] {
-        self.batch.as_ref().map_or(&[], |b| &b.waiting)
+    /// What the cards show about running and waiting installs.
+    fn jobs(&self) -> Jobs<'_> {
+        Jobs {
+            running: self.job_view(),
+            waiting: self.batch.as_ref().map_or(&[], |b| &b.waiting),
+            chosen: self.chosen.as_deref(),
+        }
     }
 
     /// The running job as the cards show it.
@@ -530,6 +671,8 @@ impl HubApp {
         self.check_hourly(now);
         ctx.request_repaint_after(Duration::from_secs_f64((self.next_check - now).max(0.0)));
         self.drain();
+        self.ask_for_missed();
+        self.look_for_closed(now);
         self.tell_news(ctx);
         self.guard_close(ctx);
     }
@@ -624,19 +767,13 @@ impl eframe::App for HubApp {
             .frame(look::background(ui.style()).inner_margin(0))
             .show_separator_line(false)
             .show(ui, |ui| {
-                let jobs = Jobs {
-                    running: self.job_view(),
-                    waiting: self.waiting(),
-                };
+                let jobs = self.jobs();
                 let env = &self.services.computer.env;
                 header_ui(ui, &self.cards, env, jobs, self.system_frame)
             })
             .inner;
         if let (Some(own), Some(hub)) = (&self.own, &self.services.computer.hub) {
-            let jobs = Jobs {
-                running: self.job_view(),
-                waiting: self.waiting(),
-            };
+            let jobs = self.jobs();
             if hub_has_news(own, hub.build, jobs) {
                 let env = &self.services.computer.env;
                 let more = egui::Panel::top("hub update")
@@ -648,10 +785,7 @@ impl eframe::App for HubApp {
         let more = egui::CentralPanel::default()
             .frame(look::background(ui.style()))
             .show(ui, |ui| {
-                let jobs = Jobs {
-                    running: self.job_view(),
-                    waiting: self.waiting(),
-                };
+                let jobs = self.jobs();
                 hub_ui(ui, &self.cards, &self.services.computer.env, jobs)
             })
             .inner;
@@ -715,6 +849,10 @@ mod tests {
             Err(std::io::Error::other("no"))
         }
 
+        fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
+            true
+        }
+
         fn tell(&self, _: &str, _: &str) {}
     }
 
@@ -738,6 +876,10 @@ mod tests {
 
         fn start(&self, _: &Path) -> std::io::Result<()> {
             Ok(())
+        }
+
+        fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
+            true
         }
 
         fn tell(&self, _: &str, _: &str) {}
@@ -765,6 +907,10 @@ mod tests {
             Ok(())
         }
 
+        fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
+            true
+        }
+
         fn tell(&self, title: &str, _: &str) {
             self.0.send(title.to_owned()).unwrap();
         }
@@ -788,6 +934,7 @@ mod tests {
             asking: None,
             builds: None,
             skipped: None,
+            closing: None,
         }];
         // The results of the first check are not wanted here.
         let (tx, rx) = mpsc::channel();
@@ -831,11 +978,7 @@ mod tests {
         while app.job.is_some() {
             take_next(&mut app);
         }
-        let message = app.cards[0].message.as_deref();
-        assert_eq!(
-            message,
-            Some("Please close Musiton.exe first, then try again")
-        );
+        assert_eq!(app.cards[0].closing.as_deref(), Some("Musiton.exe"));
     }
 
     #[test]
@@ -905,6 +1048,96 @@ mod tests {
         }
         assert_eq!(app.cards[0].installed, Some(Installed::NotInstalled));
         assert_eq!(app.cards[0].message, None);
+    }
+
+    /// Runs what waits for the background until no job runs.
+    fn finish(app: &mut HubApp) {
+        while app.job.is_some() {
+            take_next(app);
+        }
+    }
+
+    #[test]
+    fn an_install_goes_on_when_the_app_is_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        for older in [false, true] {
+            app.services.installer = Arc::new(Nothing);
+            if older {
+                app.execute(Action::ShowOlder(id));
+                take_next(&mut app);
+                app.execute(Action::InstallOlder(id, 40));
+            } else {
+                app.execute(Action::Update(id));
+            }
+            finish(&mut app);
+            assert_eq!(app.cards[0].closing.as_deref(), Some("Musiton.exe"));
+            assert_eq!(app.cards[0].message, None);
+            app.cards[0].installed = Some(portable(Some(41)));
+
+            app.services.installer = Arc::new(Works);
+            app.reply.tx.send(Msg::Closed(id, false)).unwrap();
+            app.drain();
+            assert!(app.job.is_none(), "still open");
+            app.look_for_closed(app.next_look);
+            while app.job.is_none() {
+                take_next(&mut app);
+            }
+            assert!(app.pending.is_empty() && app.cards[0].closing.is_none());
+            finish(&mut app);
+            assert_eq!(app.cards[0].message, None);
+            assert_eq!(app.cards[0].skipped, older.then_some(42));
+            app.cards[0].installed = Some(portable(Some(41)));
+        }
+    }
+
+    #[test]
+    fn a_waiting_install_can_be_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.execute(Action::Update(id));
+        finish(&mut app);
+        assert_eq!(app.pending.len(), 1);
+        app.execute(Action::Cancel(id));
+        assert!(app.pending.is_empty() && app.cards[0].closing.is_none());
+        app.reply.tx.send(Msg::Closed(id, true)).unwrap();
+        app.drain();
+        assert!(app.job.is_none());
+    }
+
+    #[test]
+    fn missed_builds_are_asked_for_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.ask_for_missed();
+        assert!(app.listed.is_empty(), "41 to 42 misses nothing");
+        app.cards[0].installed = Some(portable(Some(39)));
+        app.ask_for_missed();
+        take_next(&mut app);
+        assert_eq!(app.cards[0].builds.as_ref().map(Vec::len), Some(3));
+        app.cards[0].builds = None;
+        app.ask_for_missed();
+        assert_eq!(app.listed.len(), 1);
+    }
+
+    #[test]
+    fn the_chosen_apps_are_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.services.installer = Arc::new(Works);
+        app.cards[0].installed = Some(Installed::NotInstalled);
+        app.execute(Action::ChooseApps);
+        assert_eq!(app.chosen.as_deref(), Some(&[id][..]));
+        app.execute(Action::Choose(id));
+        assert_eq!(app.chosen.as_deref(), Some(&[][..]));
+        app.execute(Action::Choose(id));
+        app.execute(Action::InstallChosen);
+        assert!(app.chosen.is_none() && app.job.is_some());
+        finish(&mut app);
+        assert_eq!(app.notice.as_deref(), Some("1 app installed"));
     }
 
     #[test]
@@ -1080,7 +1313,7 @@ mod tests {
 
     /// The app being updated now, and the ones that wait.
     fn order(app: &HubApp) -> (Option<AppId>, &[AppId]) {
-        (app.job.as_ref().map(|j| j.0), app.waiting())
+        (app.job.as_ref().map(|j| j.0), app.jobs().waiting)
     }
 
     /// Ends the running job with `result`, as its worker would.
@@ -1126,6 +1359,7 @@ mod tests {
             asking: None,
             builds: None,
             skipped: None,
+            closing: None,
         });
         app
     }
@@ -1214,7 +1448,7 @@ mod tests {
         assert_eq!(order(&app), (Some(musiton), &[ambiton][..]));
         end_job(&mut app, Err(JobError::Running("x".to_owned())));
         assert_eq!(order(&app), (Some(ambiton), &[][..]));
-        assert!(app.cards[1].message.is_some());
+        assert!(app.cards[1].closing.is_some());
         end_job(&mut app, Ok(()));
         assert_eq!(order(&app), (None, &[][..]));
         let notice = app.notice.as_deref();

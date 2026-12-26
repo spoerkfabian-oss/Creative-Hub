@@ -65,3 +65,12 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Tried on the owner's Linux laptop
 - [x] Tried on Wayland
 - [ ] Tried on Windows
+
+## Phase 8 – Ideas picked on 2026-12-26
+- [x] A card shows what is new in every missed build, not only in the newest
+- [x] An update waits until the app is closed, then starts by itself
+- [x] "Install several…": tick apps, they are installed one after the other
+- [ ] "Report a problem": app, build, system and error text, ready to paste
+- [ ] Back up and restore the projects and settings of all apps, on request before every update
+- [ ] Recently used projects of all apps, opened in the right app (every app writes a list: contract first)
+- [ ] One look for the whole suite, chosen in the hub (contract first)

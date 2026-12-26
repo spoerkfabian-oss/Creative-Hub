@@ -12,7 +12,9 @@ open the app's folder, "Locate…", "Older builds…" (go back if a new build ca
 date or an update is available. An app installed somewhere else is found with "Locate…";
 before the hub first replaces files in a Windows folder chosen that way, it asks. While the window
 is open, the hub looks for new builds every hour and reports them on the desktop if you are
-working in another window. A card with an update says what is new. "Remove…" removes an app again
+working in another window. A card with an update says what is new, also in builds you missed.
+If an app is still open, its update waits and starts when you close it, as long as the hub stays open.
+"Install several…" installs all the apps you tick, one after the other. "Remove…" removes an app again
 after a question; your own files stay (portable copies are deleted by hand). "Look" changes between dark and light, and between
 the hub's own window buttons and the system's title bar. Drag the top row to move the window, double-click it for full size.
 

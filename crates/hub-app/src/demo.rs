@@ -78,6 +78,10 @@ impl Installer for DemoInstaller {
         Err(io::Error::other("this is only the demo"))
     }
 
+    fn closed(&self, _computer: &Computer, _app: &AppInfo) -> bool {
+        true
+    }
+
     fn tell(&self, _title: &str, _text: &str) {}
 }
 

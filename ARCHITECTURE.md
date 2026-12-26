@@ -81,5 +81,10 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 15. Going back to an older build is the normal install job with an older release (`releases?per_page=30`,
     asked for only when the user opens the list). The newest build at that time is saved as `skipped`;
     "Update all" and the desktop messages leave it out, the card's own "Update" does not.
-16. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+16. An install that finds the app running becomes `Pending`: every 5 seconds a worker looks whether the
+    app is closed (`Installer::closed`), then the normal job starts, with all its checks. It is kept in
+    memory only: closing the hub forgets it.
+17. When an update skips builds, the list of builds is asked for once per newest build, so that the
+    card also shows what was new in the missed ones. A full check costs at most two requests per app.
+18. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

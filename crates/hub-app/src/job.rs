@@ -148,6 +148,8 @@ pub trait Installer: Send + Sync {
     ) -> Result<(), JobError>;
     /// Removes `app`; the user's own files stay.
     fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError>;
+    /// Whether `app` is closed, so that its files can be replaced.
+    fn closed(&self, computer: &Computer, app: &AppInfo) -> bool;
     /// Starts the program file `program`.
     fn start(&self, program: &Path) -> std::io::Result<()>;
     /// Shows a message on the desktop, if the system can.
@@ -192,6 +194,13 @@ fn check_closed(
         Some(name) => Err(JobError::Running(name.to_owned())),
         None => Ok(()),
     }
+}
+
+/// Whether `app` is closed. If that cannot be found out, it counts as closed: the install checks
+/// again and says what is wrong.
+pub fn closed(system: &dyn System, computer: &Computer, app: &AppInfo) -> bool {
+    let answer = check_closed(system, computer, app, &computer.detect(app));
+    !matches!(answer, Err(JobError::Running(_)))
 }
 
 /// The checksum `asset` must have; asks for the release's checksum list if GitHub gave none.

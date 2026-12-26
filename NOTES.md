@@ -76,3 +76,4 @@
 - 2026-12-26: Window buttons from Musiton (owner: all apps of the suite get them). Copied, not shared as a crate: the apps are separate repositories. "Light look" moved into a "Look" menu, because the top row has to fit into the smallest window (520 points). Tried with a mouse under X11 (openbox) only.
 - 2026-12-26: The lock on the download folder is released explicitly; a program started at the same moment could hold it an instant longer (a test failed now and then).
 - 2026-12-26: The owner tried `build-11` on their Linux laptop (window buttons) and reported that everything worked. The laptop runs Wayland, which the hub uses directly.
+- 2026-12-26: Phase 8 begun: missed builds, waiting for a closed app, installing several apps. A waiting update is not saved: an update that starts days later without a click would surprise. Quick start by typing was not picked.
