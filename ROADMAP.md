@@ -63,4 +63,5 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Own minimize, full size and close buttons in the top row, as in Musiton; the row moves the window, the edges resize it
 - [x] "Look" > "System title bar" brings the system's title bar back; the choice is kept
 - [x] Tried on the owner's Linux laptop
-- [ ] Tried on Windows and on Wayland
+- [x] Tried on Wayland
+- [ ] Tried on Windows
