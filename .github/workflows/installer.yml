@@ -139,6 +139,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           n="$CREATIVE_HUB_BUILD"
           builds() {
@@ -151,8 +152,11 @@ jobs:
           if [ "${newest:-0}" -gt "$n" ]; then latest=false; fi
           # Left over from an earlier try of this run.
           gh release delete "build-$n" --yes --cleanup-tag 2>/dev/null || true
+          # The hub shows this as what is new: for a merge, the title of the pull request.
+          notes="$(printf '%s\n' "$MESSAGE" |
+            sed -e '/^Merge pull request /d' -e '/^[[:space:]]*$/d' | sed -n 1p)"
           gh release create "build-$n" all/* --title "Creative Hub build $n" \
-            --notes "Built from $GITHUB_SHA" --target "$GITHUB_SHA" --latest="$latest"
+            --notes "${notes:-Build $n}" --target "$GITHUB_SHA" --latest="$latest"
           # Keep the five newest builds.
           builds | tail -n +6 | while read -r old; do
             gh release delete "build-$old" --yes --cleanup-tag || echo "::warning::build-$old stays"

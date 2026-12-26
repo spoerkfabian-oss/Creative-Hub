@@ -240,6 +240,9 @@ pub fn hub_update_ui(
             _ => {}
         }
     });
+    if outdated {
+        news_ui(ui, own);
+    }
     if let Some(message) = &own.message {
         ui.colored_label(ui.visuals().warn_fg_color, message);
     }
@@ -291,6 +294,9 @@ fn card_ui(
             }
             running => buttons_ui(ui, card, env, running.is_some(), actions),
         });
+        if card.can_update(env) {
+            news_ui(ui, card);
+        }
         let installable =
             card.installed == Some(Installed::NotInstalled) && card.fitting_asset(env).is_some();
         if let (Some(hint), true) = (card.info.hint, installable || card.can_update(env)) {
@@ -300,6 +306,14 @@ fn card_ui(
             ui.colored_label(ui.visuals().warn_fg_color, message);
         }
     });
+}
+
+/// What is new in the newest release, if it says so.
+fn news_ui(ui: &mut egui::Ui, card: &AppCard) {
+    if let Some(release) = card.release().filter(|r| !r.notes.is_empty()) {
+        ui.label(format!("New in {}:", release.version.label()));
+        ui.weak(&release.notes);
+    }
 }
 
 /// The answers to whether the files in the chosen folder may be replaced; `busy`: another app
@@ -572,6 +586,16 @@ pub(crate) mod tests {
         harness.get_by_label("Not installed");
         assert!(harness.query_by_label("Start").is_none());
         assert!(harness.query_by_label("Update all").is_none());
+    }
+
+    #[test]
+    fn an_update_says_what_is_new() {
+        let newest = || Some(Ok(release(Some(42), None)));
+        let harness = run(vec![card(Some(portable(Some(41))), newest())], None);
+        harness.get_by_label("New in build 42:");
+        harness.get_by_label("Notes");
+        let harness = run(vec![card(Some(portable(Some(42))), newest())], None);
+        assert!(harness.query_by_label("Notes").is_none());
     }
 
     #[test]
