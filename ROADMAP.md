@@ -74,3 +74,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [ ] Back up and restore the projects and settings of all apps, on request before every update
 - [ ] Recently used projects of all apps, opened in the right app (every app writes a list: contract first)
 - [ ] One look for the whole suite, chosen in the hub (contract first)
+
+## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
+- [ ] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app
+- [ ] More and finer settings on one page, e.g. how often to look for builds, desktop messages on or off and per app, size of the text, which apps are shown
