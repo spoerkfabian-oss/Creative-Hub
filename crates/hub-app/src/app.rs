@@ -310,6 +310,11 @@ impl HubApp {
                 }
             }
             Action::OpenFolder(id) => self.open_folder(id),
+            Action::ShowVersions(id) => {
+                if let Some(repo) = self.card(id).map(|c| c.info.repo) {
+                    self.open(format!("https://github.com/{repo}/releases"));
+                }
+            }
             Action::UpdateAll => self.update_all(),
             Action::ChangeLook => {
                 let light = self.reply.ctx.theme() == egui::Theme::Dark;
@@ -493,19 +498,23 @@ impl HubApp {
                 Some(Installed::Installed { dir, .. }) => Some(dir.clone()),
                 _ => None,
             });
-        let Some(dir) = dir else {
-            return;
-        };
+        if let Some(dir) = dir {
+            self.open(&dir);
+        }
+    }
+
+    /// Opens a folder in the file manager, or a web page in the browser.
+    fn open(&mut self, what: impl AsRef<std::ffi::OsStr>) {
         let opener = match Platform::current() {
             Platform::Windows => "explorer",
             Platform::Linux => "xdg-open",
         };
-        match std::process::Command::new(opener).arg(&dir).spawn() {
+        match std::process::Command::new(opener).arg(what).spawn() {
             // Waited for off the UI thread, so no finished process is left behind.
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
             }
-            Err(e) => self.notice = Some(format!("The folder could not be opened: {e}")),
+            Err(e) => self.notice = Some(format!("It could not be opened: {e}")),
         }
     }
 

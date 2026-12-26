@@ -52,6 +52,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] A card with an update says what is new in the newer build
 - [x] New builds are reported on the desktop while the window is not in front or minimized, each once
 - [x] "Remove…" asks first, never touches a running app, and leaves the user's own files
+- [x] Installed apps first, an icon on every card, a menu for what is needed less often
 - [x] SysMon can be updated while only its background process runs
 - [ ] Tried on Linux with a `.deb`: message, removal, SysMon update
 - [ ] Tried on Windows: message, removal of Musiton and of Ungine (administrator prompt)

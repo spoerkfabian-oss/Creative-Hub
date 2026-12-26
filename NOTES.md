@@ -9,6 +9,8 @@
 - 2026-12-23: Phase 3 starts before the trial of phase 2 on real computers.
 - 2026-12-23: The hub asks before it first updates a Windows folder chosen by hand; it looks for new builds by itself; "Update all" leaves out unknown builds.
 
+- 2026-12-26: The hub takes ideas for its layout from ArtCraft and the ArtCraft Toolbox (sections "Installed" and "Available", icons, a menu per app). Ideas only: no code, pictures or icons are taken over. Corners stay square, colours and font stay the suite's. Only the hub for now, not the other apps.
+
 ## Contracts with the app projects
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
 - Releases are tagged `build-<n>`; Ungine also publishes `v<version>` releases. SHA-256 comes from GitHub's asset `digest`, or from a `SHA256SUMS`/`SHA256SUMS.txt` file.
@@ -27,6 +29,8 @@
 
 ## Technical decisions
 - The look (colours, shapes, the font Inter) is taken over from Musiton (`crates/musiton-ui/src/look.rs`) and kept in `look.rs`; dark is the default, the choice is saved as `light` in the settings. The setup and the Linux packages carry the font's licence as a file; the portable zip does not (only two files, see above), there it is in the font's own data fields.
+- The app icons in `crates/hub-app/assets/apps/` are copies from the apps' own repositories; if an app gets a new icon, its copy must be replaced.
+- The menu button is "•••", because the font Inter has no "⋮".
 - Release files are matched by prefix + suffix; an empty suffix means the exact name (so `Musiton-setup.exe` does not match `Musiton-setup.exe.sig`).
 - Tags: `build-<n>`, `v<major>.<minor>[.<patch>][-<prerelease>]`, optionally ending `-build.<n>`. Only a build number is compared; a semver-only release shows its version but offers no update.
 - A fresh Windows install takes the setup file only.
