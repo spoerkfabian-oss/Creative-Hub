@@ -104,6 +104,8 @@ pub struct HubApp {
     backups: Option<Backups>,
     /// The backup whose parts are shown.
     open: Option<OpenBackup>,
+    /// How the last backup went; stays until the user does something, unlike `notice`.
+    backup_result: Option<String>,
     screenshot: Option<Screenshot>,
 }
 
@@ -209,6 +211,7 @@ impl HubApp {
             space: None,
             backups: None,
             open: None,
+            backup_result: None,
             screenshot: None,
         }
     }
@@ -257,7 +260,7 @@ impl HubApp {
                 }
                 Msg::BackupDone(text) => {
                     self.job = None;
-                    self.notice = Some(text);
+                    self.backup_result = Some(text);
                     continue;
                 }
                 Msg::Notice(text) => {
@@ -448,6 +451,7 @@ impl HubApp {
         if self.closing {
             return;
         }
+        self.backup_result = None;
         match action {
             Action::Refresh => self.refresh(),
             Action::Install(id) => self.start_job(id),
@@ -1048,9 +1052,11 @@ impl eframe::App for HubApp {
         if self.job.is_some() {
             ctx.request_repaint_after(PROGRESS_INTERVAL);
         }
-        if let Some(notice) = &self.notice {
+        if self.notice.is_some() || self.backup_result.is_some() {
             egui::Panel::bottom("notice").show(ui, |ui| {
-                ui.label(notice);
+                for text in self.backup_result.iter().chain(&self.notice) {
+                    ui.label(text);
+                }
             });
         }
         let prefs = self.prefs();
@@ -1738,7 +1744,11 @@ mod tests {
         app.execute(Action::Update(AppId::Musiton));
         assert_eq!(app.job_view().map(|j| j.id), Some(AppId::Hub), "alone");
         finish(&mut app);
-        assert!(app.notice.as_ref().unwrap().starts_with("Backed up: "));
+        assert!(app
+            .backup_result
+            .as_ref()
+            .unwrap()
+            .starts_with("Backed up: "));
         let file = app.backups.as_ref().unwrap().found[0].file.clone();
 
         let song = root.join("Home/Music/First song/First song.musiton");
@@ -1749,7 +1759,7 @@ mod tests {
         assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Restoring));
         finish(&mut app);
         assert!(song.is_file());
-        let notice = app.notice.clone().unwrap();
+        let notice = app.backup_result.clone().unwrap();
         assert!(!notice.contains("Not brought back"), "{notice}");
         app.execute(Action::CloseBackup);
         assert!(app.open.is_none());
@@ -1781,6 +1791,15 @@ mod tests {
         let found = hub_core::backup::list(&folder);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].app, Some(AppId::Musiton));
+        // The next one lacks the song: the card says so.
+        std::fs::remove_file(&found[0].file).unwrap();
+        std::fs::remove_dir_all(root.join("Home/Music")).unwrap();
+        app.execute(Action::Update(AppId::Musiton));
+        while app.cards[0].message.is_none() {
+            take_next(&mut app);
+        }
+        let message = app.cards[0].message.clone().unwrap();
+        assert!(message.contains("without: ") && message.contains("First song"));
         // The folder cannot be written to: a backup with this name is there already.
         app.execute(Action::Update(AppId::Musiton));
         finish(&mut app);

@@ -222,7 +222,7 @@ impl Computer {
         let plan = self.backup_plan(app);
         let made = backup::create(&plan, &folder, app, hub, (self.now)(), &watch)?;
         // One backup too many does no harm; the next one tries again.
-        let _ = backup::remove_old(&folder, app, keep);
+        let _ = backup::remove_old(&folder, app, keep, &made.file);
         Ok(made)
     }
 

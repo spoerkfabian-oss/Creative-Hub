@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -821,10 +821,12 @@ pub fn list(dir: &Path) -> Vec<Backup> {
     found
 }
 
-/// Deletes the oldest backups of the same kind as `app` in `dir`, so that `keep` stay.
-pub fn remove_old(dir: &Path, app: Option<AppId>, keep: usize) -> io::Result<()> {
-    let same = list(dir).into_iter().filter(|b| b.app == app);
-    same.skip(keep.max(1))
+/// Deletes the oldest backups of the same kind as `app` in `dir`, so that `keep` stay. `new`, the
+/// one just made, always stays: with a wrong clock it may look like the oldest.
+pub fn remove_old(dir: &Path, app: Option<AppId>, keep: usize, new: &Path) -> io::Result<()> {
+    let old = list(dir).into_iter();
+    let old = old.filter(|b| b.app == app && b.file != new);
+    old.skip(keep.saturating_sub(1))
         .try_for_each(|b| fs::remove_file(b.file))
 }
 
@@ -930,8 +932,15 @@ pub fn restore(
             let dir = place
                 .and_then(|p| p.dir(dirs))
                 .ok_or_else(|| io::Error::other("this app keeps no settings on this system"))?;
+            // A backup made by this hub does not hold them.
+            let skip = place.map_or(&[][..], |p| p.skip);
+            names.retain(|n| {
+                let same = |s: &&str| n.to_string_lossy().eq_ignore_ascii_case(s);
+                !skip.iter().any(same)
+            });
+            // A new folder each time: what is kept in an older one is never replaced.
             let aside = dir.join(format!("{ASIDE}{}", stamp(now)));
-            (dir, Some(aside))
+            (dir, Some(free_place(aside, &names)))
         }
         Kind::Project => (free_place(project_place(part, dirs)?, &names), None),
     };
@@ -954,6 +963,32 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Folders of the system and of programs; projects are never brought back into them.
+const NOT_FOR_PROJECTS: [&str; 5] = [
+    "appdata",
+    "programdata",
+    "program files",
+    "program files (x86)",
+    "windows",
+];
+
+/// Whether `name` is the name of one folder that may lead to a project. Windows ignores the case
+/// as well as dots and spaces at the end, and knows short names with `~`.
+fn is_plain(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    let one = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    one && !name.starts_with('.')
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['\\', ':', '~'])
+        && !NOT_FOR_PROJECTS.contains(&name.to_lowercase().as_str())
+}
+
+/// Whether `path` lies in `dir`, whatever the case.
+fn lies_in(path: &Path, dir: &Path) -> bool {
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    lower(path).starts_with(lower(dir))
+}
+
 /// Where a project was, if a project may be there; otherwise a folder "Restored" in the home
 /// folder. The list in a backup is not trusted: nothing goes into hidden folders or those of
 /// programs.
@@ -962,13 +997,8 @@ fn project_place(part: &Part, dirs: &UserDirs) -> Result<PathBuf, BackupError> {
         .home
         .as_ref()
         .ok_or_else(|| io::Error::other("the home folder is unknown"))?;
-    let plain = |name: &str| {
-        let mut parts = Path::new(name).components();
-        let one = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
-        one && !name.starts_with('.') && !name.contains(['\\', ':']) && name != "AppData"
-    };
     let place = match &part.place {
-        Origin::BelowHome(parts) if !parts.is_empty() && parts.iter().all(|p| plain(p)) => {
+        Origin::BelowHome(parts) if !parts.is_empty() && parts.iter().all(|p| is_plain(p)) => {
             Some(parts.iter().fold(home.clone(), |dir, p| dir.join(p)))
         }
         // A folder on another drive, if the drive is there.
@@ -978,14 +1008,20 @@ fn project_place(part: &Part, dirs: &UserDirs) -> Result<PathBuf, BackupError> {
                 Component::ParentDir | Component::CurDir => Some(None),
                 _ => None,
             });
+            // Neither a network folder nor another way to write a path.
+            let odd = path.components().any(|c| match c {
+                Component::Prefix(prefix) => !matches!(prefix.kind(), Prefix::Disk(_)),
+                _ => false,
+            });
             let safe = path.is_absolute()
-                && inside.into_iter().all(|n| n.is_some_and(plain))
-                && !path.starts_with(home);
+                && !odd
+                && inside.into_iter().all(|n| n.is_some_and(is_plain))
+                && !lies_in(path, home);
             (safe && path.parent().is_some_and(Path::is_dir)).then(|| path.clone())
         }
         Origin::BelowHome(_) => None,
     };
-    let name = part.folder.rsplit('/').next().filter(|n| plain(n));
+    let name = part.folder.rsplit('/').next().filter(|n| is_plain(n));
     let restored = || home.join("Restored").join(name.unwrap_or("Project"));
     Ok(place.unwrap_or_else(restored))
 }
@@ -1332,9 +1368,43 @@ mod tests {
         assert_eq!(read(old.join("last-vault.txt")), "other");
         assert!(read(vault.join("last-vault.txt")).contains("Notes"));
         assert_eq!(read(vault.join("new.txt")), "not in the backup");
+        // Once more in the same second: the user's own file is still kept.
+        for part in &parts {
+            restore(&made.file, part, &dirs, NOW, &all).unwrap();
+        }
+        assert_eq!(read(old.join("last-vault.txt")), "other");
         // Kept settings do not go into the next backup.
         let made = create(&plan, &tmp.path().join("b"), app, None, NOW + 1, &all).unwrap();
         assert!(!inside(&made.file).iter().any(|n| n.contains("before")));
+    }
+
+    #[test]
+    fn what_is_never_backed_up_is_not_brought_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = home(tmp.path());
+        let ungine = dirs.config.clone().unwrap().join("ungine");
+        let file = tmp.path().join("made by hand.zip");
+        let mut zip = ZipWriter::new(File::create(&file).unwrap());
+        for name in ["keys/a.key", "Editors/run", "layout.ini"] {
+            let name = format!("settings/ungine/settings/{name}");
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"new").unwrap();
+        }
+        zip.finish().unwrap();
+        let part = Part {
+            app: Some(AppId::Ungine),
+            kind: Kind::Settings("settings"),
+            name: "settings".to_owned(),
+            folder: "settings/ungine/settings".to_owned(),
+            place: Origin::BelowHome(Vec::new()),
+        };
+        restore(&file, &part, &dirs, NOW, &all).unwrap();
+        let read = |name: &str| fs::read_to_string(ungine.join(name)).unwrap();
+        assert_eq!(
+            (read("keys/a.key"), read("layout.ini")),
+            ("secret".into(), "new".into())
+        );
+        assert!(!ungine.join("Editors").exists());
     }
 
     #[test]
@@ -1374,9 +1444,13 @@ mod tests {
             below(&[".config", "autostart"]),
             below(&["..", "bert"]),
             below(&["AppData", "Roaming"]),
+            below(&["appdata", "Roaming"]),
+            below(&["AppData.", "Roaming"]),
+            below(&["APPDAT~1", "Roaming"]),
             below(&["a/../../b"]),
             Origin::Path(home.join(".config/autostart")),
             Origin::Path("relative".into()),
+            Origin::Path(tmp.path().join("ANNA").join("x")),
             Origin::Path(tmp.path().join("no drive/x")),
         ] {
             assert_eq!(place(bad.clone()), restored, "{bad:?}");
@@ -1400,11 +1474,18 @@ mod tests {
         let found = list(tmp.path());
         assert_eq!(found.len(), 4);
         assert_eq!(found[3].app, Some(AppId::Musiton));
-        remove_old(tmp.path(), None, 2).unwrap();
+        let new = tmp.path().join("creative-hub-2026-12-27-000000.zip");
+        remove_old(tmp.path(), None, 2, &new).unwrap();
         let left: Vec<_> = list(tmp.path()).iter().map(|b| b.created).collect();
         assert_eq!(left.len(), 3);
         assert_eq!(stamp(left[1]), "2026-12-26-000000");
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 6);
+        // The clock was wrong: the newest one has the oldest time.
+        let new = tmp.path().join("creative-hub-2001-01-01-000000.zip");
+        write(new.clone(), "x");
+        remove_old(tmp.path(), None, 2, &new).unwrap();
+        assert!(new.exists());
+        assert_eq!(list(tmp.path()).len(), 3);
     }
 
     #[test]

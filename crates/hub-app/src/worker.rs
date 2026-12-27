@@ -134,8 +134,11 @@ pub fn install(
             // Not saved means only that the user is asked again next time.
             let _ = computer.store().change(|s| s.agree_to_folder(app.id, &dir));
         }
-        let result = save_first(&*installer, &computer, app, &progress)
-            .and_then(|()| installer.install(&computer, app, &release, &progress));
+        let mut left_out = Vec::new();
+        let result = save_first(&*installer, &computer, app, &progress).and_then(|names| {
+            left_out = names;
+            installer.install(&computer, app, &release, &progress)
+        });
         if let (Ok(()), Some(build)) = (&result, decision.skip) {
             // Not saved means only that "Update all" installs that build after the next start.
             let _ = computer.store().change(|s| s.skip(app.id, build));
@@ -149,18 +152,24 @@ pub fn install(
             let _ = computer.store().change(|s| s.stop(app.id, build));
         }
         reply.send(Msg::Local(app.id, computer.detect(app)));
+        let ended = result.is_ok();
         reply.send(Msg::JobDone(app.id, result));
+        if ended && !left_out.is_empty() {
+            let names = some_names(&left_out);
+            let text = format!("The backup before this update is without: {names}");
+            reply.send(Msg::Problem(app.id, text));
+        }
     });
 }
 
-/// Backs up `app` before its update, if the user wants that. An app that still runs is not
+/// Backs up `app` before its update, if the user wants that; what is not in it. An app that still runs is not
 /// updated yet, so it is not backed up yet either.
 fn save_first(
     installer: &dyn Installer,
     computer: &Computer,
     app: &AppInfo,
     progress: &Progress,
-) -> Result<(), JobError> {
+) -> Result<Vec<String>, JobError> {
     let wanted = {
         let store = computer.store();
         let settings = store.settings();
@@ -168,13 +177,14 @@ fn save_first(
     };
     let installed = || computer.detect(app) != Installed::NotInstalled;
     if !wanted || !installed() || !installer.closed(computer, app) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     progress.set_saving(true);
     let result = computer.back_up(Some(app.id), progress);
     progress.set_saving(false);
     match result {
-        Ok(_) | Err(BackupError::Nothing) => Ok(()),
+        Ok(made) => Ok(made.left_out),
+        Err(BackupError::Nothing) => Ok(Vec::new()),
         Err(BackupError::Cancelled) => Err(JobError::Cancelled),
         Err(e) => Err(JobError::Other(format!(
             "Nothing was updated, because the backup before it failed: {e}"
