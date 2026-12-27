@@ -2,16 +2,18 @@
 //! Every result goes back over a channel, and `ctx` is asked to repaint.
 
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc::Sender, Arc};
+use std::sync::{mpsc::Sender, Arc, Mutex, PoisonError};
 
 use hub_core::catalog::{AppId, AppInfo, HUB};
 use hub_core::install::Installed;
+use hub_core::prefs::Prefs;
 use hub_core::release::Release;
-use hub_core::report::{report, Facts};
+use hub_core::report::{overview, report, Facts};
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, JobError, Progress, Stage};
+use crate::settings_view::Space;
 
 /// A result from the background.
 #[derive(Debug)]
@@ -28,6 +30,10 @@ pub enum Msg {
     Closed(AppId, bool),
     /// The report of a problem with an app.
     Report(AppId, String),
+    /// How much space things take.
+    Space(Space),
+    /// The state of the hub and all apps, ready to copy.
+    Overview(String),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
     /// Something else did not work; shown on the app's card.
@@ -190,23 +196,38 @@ pub fn tell(installer: Arc<dyn Installer>, title: String, text: &'static str) {
     std::thread::spawn(move || installer.tell(&title, text));
 }
 
-/// Remembers whether the window of `ctx` has the light look.
-pub fn save_look(computer: Arc<Computer>, ctx: egui::Context) {
+/// Remembers the user's choices on the settings page.
+pub fn save_prefs(computer: Arc<Computer>, prefs: Arc<Mutex<Prefs>>) {
     std::thread::spawn(move || {
-        // Not saved means only that the hub starts with the former look.
-        // The look is read once the settings are ours, so the last of quick clicks counts.
-        let _ = computer
-            .store()
-            .change(|s| s.set_light(ctx.theme() == egui::Theme::Light));
+        let mut store = computer.store();
+        // Read once the settings are ours, so the last of quick clicks counts.
+        let prefs = *prefs.lock().unwrap_or_else(PoisonError::into_inner);
+        // Not saved means only that the hub starts with the former choices.
+        let _ = store.change(|s| s.set_prefs(prefs));
     });
 }
 
-/// Remembers that the user changed between the system's title bar and the hub's own buttons.
-pub fn save_frame(computer: Arc<Computer>) {
+/// Counts how much space the apps and the hub's own files take; `delete`: deletes the hub's own
+/// files first.
+pub fn count_space(computer: Arc<Computer>, delete: bool, reply: Reply) {
     std::thread::spawn(move || {
-        // Not saved means only that the hub starts with the former one. Each click turns the
-        // setting around, so the order of quick clicks does not matter.
-        let _ = computer.store().change(|s| s.change_frame());
+        if delete {
+            computer.delete_downloads();
+        }
+        reply.send(Msg::Space(computer.space()));
+    });
+}
+
+/// Puts together the state of the hub and all apps.
+pub fn write_overview(
+    installer: Arc<dyn Installer>,
+    hub: Option<u64>,
+    apps: Vec<(&'static AppInfo, Option<Installed>, String)>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let text = overview(hub, &installer.system_name(), &apps);
+        reply.send(Msg::Overview(text));
     });
 }
 

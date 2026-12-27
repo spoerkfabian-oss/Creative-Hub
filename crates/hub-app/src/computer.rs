@@ -13,6 +13,8 @@ use hub_core::package::{make_private_dir, work_dir, PackageError};
 use hub_core::settings::{default_file, Store};
 use hub_core::swap::recover;
 
+use crate::settings_view::Space;
+
 /// Number of this build; the release workflow sets it. A hub built by hand has none and never
 /// updates itself.
 const BUILD: Option<&str> = option_env!("CREATIVE_HUB_BUILD");
@@ -171,6 +173,39 @@ impl Computer {
         Some(dir.join(format!("output-{}.txt", app.key())))
     }
 
+    /// How much space the apps and the hub's own files take. Programs in a folder that they share
+    /// with others are left out.
+    pub fn space(&self) -> Space {
+        let mut space = Space::default();
+        for app in catalog() {
+            if let Installed::Installed { dir, .. } = self.detect(app) {
+                if dir != Path::new("/usr/bin") {
+                    space.apps.push((app.id, folder_size(&dir)));
+                }
+            }
+        }
+        space.downloads = self.work.as_deref().map_or(0, folder_size);
+        space
+    }
+
+    /// Deletes what is left of downloads, unless another hub is at work. What an open app still
+    /// writes to stays on Windows.
+    pub fn delete_downloads(&self) {
+        let Ok(Some((dir, _lock))) = self.lock_work_dir() else {
+            return;
+        };
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_name() == "lock" {
+                continue;
+            }
+            // What cannot be deleted is still counted.
+            let _ = match entry.file_type() {
+                Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(entry.path()),
+                _ => std::fs::remove_file(entry.path()),
+            };
+        }
+    }
+
     /// Undoes file exchanges that were stopped midway, unless another hub is at work.
     pub fn recover(&self) {
         // Only portable installs on Windows are exchanged file by file.
@@ -190,11 +225,49 @@ impl Computer {
     }
 }
 
+/// Bytes in the files of `dir` and its folders; links are not followed.
+fn folder_size(dir: &Path) -> u64 {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let sizes = entries.map(|entry| match entry.metadata() {
+        Ok(data) if data.is_dir() => folder_size(&entry.path()),
+        Ok(data) if data.is_file() => data.len(),
+        _ => 0,
+    });
+    sizes.sum()
+}
+
 #[cfg(test)]
 mod tests {
     use hub_core::install::PackageSystem;
 
     use super::*;
+
+    #[test]
+    fn space_is_counted_and_downloads_are_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env {
+            platform: Platform::Windows,
+            local_app_data: Some(tmp.path().to_path_buf()),
+            program_files: None,
+            package_system: PackageSystem::None,
+        };
+        let work = tmp.path().join("work");
+        let settings = tmp.path().join("settings.json");
+        let computer = Computer::new(env, Some(work.clone()), settings);
+        let musiton = tmp.path().join("Musiton");
+        std::fs::create_dir_all(musiton.join("fonts")).unwrap();
+        std::fs::write(musiton.join("Musiton.exe"), "12345").unwrap();
+        std::fs::write(musiton.join("fonts").join("a"), "123").unwrap();
+        std::fs::create_dir_all(work.join("ungine")).unwrap();
+        std::fs::write(work.join("ungine").join("setup.exe"), "1234").unwrap();
+        std::fs::write(work.join("output-ungine.txt"), "12").unwrap();
+        let space = computer.space();
+        assert_eq!(space.apps, [(AppId::Musiton, 8)]);
+        assert_eq!(space.downloads, 6);
+        computer.delete_downloads();
+        assert_eq!(computer.space().downloads, 0);
+        assert!(work.join("lock").exists());
+    }
 
     #[test]
     fn only_the_running_hub_is_found() {

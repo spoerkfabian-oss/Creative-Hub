@@ -7,6 +7,7 @@ pub mod github;
 pub mod icons;
 pub mod job;
 pub mod look;
+pub mod settings_view;
 pub mod system;
 pub mod view;
 pub mod window_bar;

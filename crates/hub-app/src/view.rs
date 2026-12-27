@@ -4,6 +4,7 @@ use std::path::Path;
 
 use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::{Env, InstallKind, Installed};
+use hub_core::prefs::Prefs;
 use hub_core::release::{Asset, Release};
 use hub_core::source::FetchError;
 use hub_core::status::{compare, pick_asset, Status};
@@ -11,6 +12,7 @@ use hub_core::status::{compare, pick_asset, Status};
 use crate::icons;
 use crate::job::{JobError, Stage};
 use crate::look;
+use crate::settings_view::Page;
 use crate::window_bar;
 
 /// The button for what is needed less often.
@@ -69,10 +71,16 @@ pub enum Action {
     StopChoosing,
     /// Update every app that has an update.
     UpdateAll,
-    /// Change between the light and the dark look.
-    ChangeLook,
-    /// Change between the system's title bar and the hub's own window buttons.
-    ChangeFrame,
+    /// Show this section of the settings page.
+    OpenSettings(Page),
+    /// Go back from the settings page to the apps.
+    CloseSettings,
+    /// These are the user's choices now.
+    SetPrefs(Prefs),
+    /// Delete what is left of downloads.
+    DeleteDownloads,
+    /// Copy the state of the hub and all apps.
+    CopyOverview,
 }
 
 /// What a card asks before anything happens.
@@ -288,13 +296,15 @@ pub struct Jobs<'a> {
 }
 
 /// Draws the window's top row; returns the actions the user triggered this frame.
-/// `system_frame`: the system draws the title bar and its buttons.
+/// `system_frame`: the system draws the title bar and its buttons; `settings`: the settings page
+/// is open.
 pub fn header_ui(
     ui: &mut egui::Ui,
     cards: &[AppCard],
     env: &Env,
     jobs: Jobs<'_>,
     system_frame: bool,
+    settings: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let mut row = ui.max_rect();
@@ -308,9 +318,16 @@ pub fn header_ui(
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     ui.scope_builder(row, |ui| {
         // Not selectable: dragging the title moves the window.
-        let title = egui::RichText::new("Creative Hub").heading();
+        let title = if settings { "Settings" } else { "Creative Hub" };
+        let title = egui::RichText::new(title).heading();
         ui.add(egui::Label::new(title).selectable(false));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if settings {
+                if look::main_button(ui, true, "Back").clicked() {
+                    actions.push(Action::CloseSettings);
+                }
+                return;
+            }
             if cards.iter().any(|c| c.in_update_all(env))
                 && look::main_button(ui, jobs.running.is_none(), "Update all").clicked()
             {
@@ -324,31 +341,23 @@ pub fn header_ui(
             {
                 actions.push(Action::Refresh);
             }
-            ui.menu_button("Look", |ui| {
-                let other = if ui.visuals().dark_mode {
-                    "Light look"
-                } else {
-                    "Dark look"
-                };
-                if ui.button(other).clicked() {
-                    actions.push(Action::ChangeLook);
-                }
-                let other = if system_frame {
-                    "Own window buttons"
-                } else {
-                    "System title bar"
-                };
-                if ui.button(other).clicked() {
-                    actions.push(Action::ChangeFrame);
-                }
-            });
+            if ui.button("Settings").clicked() {
+                actions.push(Action::OpenSettings(Page::General));
+            }
         });
     });
     actions
 }
 
 /// Draws all cards, the installed apps first; returns the actions the user triggered this frame.
-pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -> Vec<Action> {
+/// `available`: also the apps that are not installed.
+pub fn hub_ui(
+    ui: &mut egui::Ui,
+    cards: &[AppCard],
+    env: &Env,
+    jobs: Jobs<'_>,
+    available: bool,
+) -> Vec<Action> {
     let mut actions = Vec::new();
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
@@ -358,7 +367,10 @@ pub fn hub_ui(ui: &mut egui::Ui, cards: &[AppCard], env: &Env, jobs: Jobs<'_>) -
         };
         let looking: Vec<_> = cards.iter().filter(|c| c.installed.is_none()).collect();
         let installed: Vec<_> = cards.iter().filter(|c| known(c, true)).collect();
-        let available: Vec<_> = cards.iter().filter(|c| known(c, false)).collect();
+        // Without any app the window would be empty.
+        let hidden = !available && !installed.is_empty();
+        let available = cards.iter().filter(|c| !hidden && known(c, false));
+        let available: Vec<_> = available.collect();
         for (heading, cards) in [
             ("", looking),
             ("Installed", installed),
@@ -525,7 +537,7 @@ fn card_text_ui(
     let replace = question == Some(Question::Replace) && card.can_update(env);
     let replace = card.folder_to_ask_for().filter(|_| replace);
     ui.horizontal(|ui| {
-        ui.label(look::title(card.info.name));
+        ui.label(look::title(ui, card.info.name));
         if free && !remove && !older && !report && replace.is_none() {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| match jobs.chosen {
@@ -717,7 +729,7 @@ fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
                     .text(text)
                     .desired_width(300.0)
                     .corner_radius(0)
-                    .fill(look::ACCENT),
+                    .fill(look::progress(ui)),
             );
             if ui.button("Cancel").clicked() {
                 actions.push(Action::Cancel(job.id));
@@ -840,7 +852,7 @@ fn status_text(status: Status) -> &'static str {
 }
 
 /// The newest release line.
-fn latest_text(latest: Option<&Result<Release, FetchError>>) -> String {
+pub fn latest_text(latest: Option<&Result<Release, FetchError>>) -> String {
     match latest {
         None => "Checking…".to_owned(),
         Some(Ok(release)) => format!("Newest: {}", release.version.label()),
@@ -976,8 +988,8 @@ pub(crate) mod tests {
                     waiting,
                     chosen: None,
                 };
-                actions.extend(header_ui(ui, &cards, &env, jobs, false));
-                actions.extend(hub_ui(ui, &cards, &env, jobs));
+                actions.extend(header_ui(ui, &cards, &env, jobs, false, false));
+                actions.extend(hub_ui(ui, &cards, &env, jobs, true));
             },
             Vec::new(),
         );
@@ -997,10 +1009,6 @@ pub(crate) mod tests {
             .contains(&label)
             {
                 harness.get_by_label(MORE).click();
-                harness.run_steps(3);
-            }
-            if ["Light look", "System title bar"].contains(&label) {
-                harness.get_by_label("Look").click();
                 harness.run_steps(3);
             }
             harness.get_by_label(label).click();
@@ -1090,7 +1098,7 @@ pub(crate) mod tests {
                         chosen: Some(&[AppId::Musiton]),
                         ..Jobs::default()
                     };
-                    actions.extend(hub_ui(ui, std::slice::from_ref(&free), &env, jobs));
+                    actions.extend(hub_ui(ui, std::slice::from_ref(&free), &env, jobs, true));
                 },
                 Vec::new(),
             );
@@ -1215,10 +1223,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_look_can_be_changed() {
-        let harness = run(vec![], Some("Light look"));
-        assert_eq!(harness.state(), &vec![Action::ChangeLook]);
-        let harness = run(vec![], Some("System title bar"));
-        assert_eq!(harness.state(), &vec![Action::ChangeFrame]);
+        let harness = run(vec![], Some("Settings"));
+        assert_eq!(harness.state(), &vec![Action::OpenSettings(Page::General)]);
     }
 
     #[test]

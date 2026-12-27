@@ -29,13 +29,7 @@ pub struct Facts<'a> {
 
 /// The report about `facts`.
 pub fn report(facts: &Facts<'_>) -> String {
-    let installed = match facts.installed {
-        Installed::NotInstalled => "not installed".to_owned(),
-        Installed::Installed { build, kind, .. } => {
-            let build = build.map_or("build unknown".to_owned(), |b| format!("build {b}"));
-            format!("{build}, {}", kind_text(*kind))
-        }
-    };
+    let installed = state(facts.installed);
     let hub = facts.hub.map_or("unknown".to_owned(), |b| b.to_string());
     let mut text = format!(
         "Problem with {} ({})\nInstalled: {installed}\nNewest: {}\nSystem: {}\nCreative Hub build: {hub}\n",
@@ -56,6 +50,33 @@ pub fn report(facts: &Facts<'_>) -> String {
     match facts.home.filter(|h| h.len() > 1) {
         Some(home) => hide(text, home),
         None => text,
+    }
+}
+
+/// The state of the hub and of every app, for questions about the hub itself; `apps`: each app
+/// with its install (`None` = not looked for yet) and its newest release, as the card names it.
+pub fn overview(
+    hub: Option<u64>,
+    system: &str,
+    apps: &[(&AppInfo, Option<Installed>, String)],
+) -> String {
+    let hub = hub.map_or("unknown".to_owned(), |b| b.to_string());
+    let mut text = format!("Creative Hub build: {hub}\nSystem: {system}\n");
+    for (app, installed, newest) in apps {
+        let installed = installed.as_ref().map_or("unknown".to_owned(), state);
+        text += &format!("{}: {installed}; newest: {newest}\n", app.name);
+    }
+    text
+}
+
+/// Whether and how an app is installed.
+fn state(installed: &Installed) -> String {
+    match installed {
+        Installed::NotInstalled => "not installed".to_owned(),
+        Installed::Installed { build, kind, .. } => {
+            let build = build.map_or("build unknown".to_owned(), |b| format!("build {b}"));
+            format!("{build}, {}", kind_text(*kind))
+        }
     }
 }
 
@@ -125,6 +146,22 @@ mod tests {
         };
         let text = report(&quiet);
         assert!(!text.contains("Message") && !text.contains("output"));
+    }
+
+    #[test]
+    fn the_overview_names_every_app() {
+        let musiton = app(AppId::Musiton).unwrap();
+        let ungine = app(AppId::Ungine).unwrap();
+        let none = Some(Installed::NotInstalled);
+        let apps = [
+            (musiton, none, "build 43".to_owned()),
+            (ungine, None, "checking".to_owned()),
+        ];
+        assert_eq!(
+            overview(Some(12), "Zorin", &apps),
+            "Creative Hub build: 12\nSystem: Zorin\nMusiton: not installed; newest: build 43\n\
+             Ungine: unknown; newest: checking\n"
+        );
     }
 
     #[test]

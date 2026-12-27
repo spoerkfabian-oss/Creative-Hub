@@ -5,27 +5,87 @@ use std::sync::Arc;
 
 use egui::{
     vec2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
-    Frame, Margin, Response, RichText, Shadow, Stroke, Style, TextStyle, Theme, Ui,
+    Frame, Margin, Response, RichText, Shadow, Stroke, Style, TextStyle, Theme, ThemePreference,
+    Ui,
 };
-
-/// The filled part of progress bars.
-pub const ACCENT: Color32 = Color32::from_rgb(47, 156, 196);
+use hub_core::prefs::{Accent, Mode, Prefs};
 
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
 
-/// Gives the window the suite's fonts and styles, dark or light.
-pub fn apply(ctx: &Context, light: bool) {
-    ctx.set_fonts(fonts());
-    for theme in [Theme::Dark, Theme::Light] {
-        ctx.style_mut_of(theme, |s| set_style(s, theme));
-    }
-    set_light(ctx, light);
+/// The colours of an [`Accent`].
+struct Colors {
+    /// Progress bars and samples.
+    plain: Color32,
+    /// Fill and text of selected things and main buttons in the dark look.
+    dark: (Color32, Color32),
+    /// The same in the light look.
+    light: (Color32, Color32),
 }
 
-/// Changes between the light and the dark look.
-pub fn set_light(ctx: &Context, light: bool) {
-    ctx.set_theme(if light { Theme::Light } else { Theme::Dark });
+fn colors(accent: Accent) -> Colors {
+    let rgb = Color32::from_rgb;
+    let (plain, dark, light) = match accent {
+        Accent::Blue => (
+            rgb(47, 156, 196),
+            (rgb(0, 92, 128), rgb(213, 241, 255)),
+            (rgb(178, 222, 240), rgb(0, 60, 86)),
+        ),
+        Accent::Green => (
+            rgb(76, 175, 110),
+            (rgb(22, 98, 56), rgb(214, 250, 226)),
+            (rgb(186, 230, 200), rgb(10, 70, 34)),
+        ),
+        Accent::Orange => (
+            rgb(224, 140, 50),
+            (rgb(140, 78, 12), rgb(255, 236, 214)),
+            (rgb(248, 214, 172), rgb(98, 50, 0)),
+        ),
+        Accent::Red => (
+            rgb(214, 84, 84),
+            (rgb(138, 38, 44), rgb(255, 222, 222)),
+            (rgb(246, 196, 196), rgb(110, 16, 22)),
+        ),
+        Accent::Purple => (
+            rgb(146, 110, 214),
+            (rgb(84, 56, 148), rgb(236, 226, 255)),
+            (rgb(218, 204, 246), rgb(58, 28, 112)),
+        ),
+        Accent::Gray => (
+            rgb(150, 150, 150),
+            (rgb(84, 84, 84), rgb(240, 240, 240)),
+            (rgb(205, 205, 205), rgb(30, 30, 30)),
+        ),
+    };
+    Colors { plain, dark, light }
+}
+
+/// The colour that stands for `accent`.
+pub fn sample(accent: Accent) -> Color32 {
+    colors(accent).plain
+}
+
+/// Gives the window the suite's fonts, and its look as the user chose it.
+pub fn apply(ctx: &Context, prefs: &Prefs) {
+    ctx.set_fonts(fonts());
+    change(ctx, prefs);
+}
+
+/// Changes the look to what the user chose.
+pub fn change(ctx: &Context, prefs: &Prefs) {
+    for theme in [Theme::Dark, Theme::Light] {
+        ctx.style_mut_of(theme, |s| set_style(s, theme, prefs));
+    }
+    ctx.set_theme(match prefs.mode {
+        Mode::Dark => ThemePreference::Dark,
+        Mode::Light => ThemePreference::Light,
+        Mode::System => ThemePreference::System,
+    });
+}
+
+/// The filled part of progress bars.
+pub fn progress(ui: &Ui) -> Color32 {
+    ui.visuals().hyperlink_color
 }
 
 fn fonts() -> FontDefinitions {
@@ -51,7 +111,7 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-fn set_style(style: &mut Style, theme: Theme) {
+fn set_style(style: &mut Style, theme: Theme, prefs: &Prefs) {
     let dark = theme == Theme::Dark;
     let gray =
         |on_dark: u8, on_light: u8| Color32::from_gray(if dark { on_dark } else { on_light });
@@ -70,14 +130,11 @@ fn set_style(style: &mut Style, theme: Theme) {
         color: Color32::from_black_alpha(if dark { 130 } else { 50 }),
     };
     v.window_shadow = v.popup_shadow;
-    let (fill, text) = if dark {
-        ((0, 92, 128), (213, 241, 255))
-    } else {
-        ((178, 222, 240), (0, 60, 86))
-    };
-    let rgb = |(r, g, b)| Color32::from_rgb(r, g, b);
-    v.selection.bg_fill = rgb(fill);
-    v.selection.stroke = Stroke::new(1.0, rgb(text));
+    let colors = colors(prefs.accent);
+    let (fill, text) = if dark { colors.dark } else { colors.light };
+    v.selection.bg_fill = fill;
+    v.selection.stroke = Stroke::new(1.0, text);
+    v.hyperlink_color = colors.plain;
     let w = &mut v.widgets;
     for (state, fill, text) in [
         (&mut w.noninteractive, gray(27, 252), gray(200, 50)),
@@ -110,15 +167,18 @@ fn set_style(style: &mut Style, theme: Theme) {
         } else {
             FontFamily::Proportional
         };
-        style.text_styles.insert(text, FontId::new(size, family));
+        style
+            .text_styles
+            .insert(text, FontId::new(size * prefs.text.factor(), family));
     }
 }
 
 /// `text` as the title of an area.
-pub fn title(text: &str) -> RichText {
+pub fn title(ui: &Ui, text: &str) -> RichText {
+    let heading = TextStyle::Heading.resolve(ui.style());
     RichText::new(text)
-        .text_style(TextStyle::Heading)
-        .size(13.0)
+        .size(heading.size * 0.76)
+        .family(heading.family)
         .strong()
 }
 

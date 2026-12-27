@@ -114,7 +114,7 @@ fn run() -> anyhow::Result<()> {
             pick_folder: folder_dialog(),
         }
     };
-    let system_frame = services.computer.store().settings().system_frame();
+    let system_frame = services.computer.store().settings().prefs().system_frame;
     let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
     let screenshot = args.screenshot.clone();
     let options = eframe::NativeOptions {

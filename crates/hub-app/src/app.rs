@@ -2,25 +2,28 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hub_core::catalog::{catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
+use hub_core::prefs::Prefs;
 use hub_core::release::Release;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, JobError, Progress, Stage};
 use crate::look;
+use crate::settings_view::{settings_ui, Page, Shown, Space};
 use crate::view::{
-    header_ui, hub_has_news, hub_ui, hub_update_ui, Action, AppCard, JobView, Jobs, Question,
+    header_ui, hub_has_news, hub_ui, hub_update_ui, latest_text, Action, AppCard, JobView, Jobs,
+    Question,
 };
 use crate::window_bar;
 use crate::worker::{
-    check_releases, install, list_builds, locate, look_closed, refresh, remove, save_auto,
-    save_frame, save_look, start, tell, update_hub, write_report, Decision, FolderPicker, Msg,
-    Reply,
+    check_releases, count_space, install, list_builds, locate, look_closed, refresh, remove,
+    save_auto, save_prefs, start, tell, update_hub, write_overview, write_report, Decision,
+    FolderPicker, Msg, Reply,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -29,12 +32,11 @@ const NOT_NOW: &str = "Creative Hub can be closed as soon as this is finished";
 /// What the message about new builds asks for.
 const OPEN_THE_HUB: &str = "Open Creative Hub to update";
 
+/// Shown when a report was copied.
+const COPIED: &str = "Copied: paste it into the chat with Claude";
+
 /// How often the progress bar moves.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How often the open window asks for new releases by itself, in seconds. GitHub allows 60
-/// requests per hour; one check needs one per app.
-const CHECK_INTERVAL: f64 = 3600.0;
 
 /// How often the hub looks whether an app that it waits for is closed, in seconds.
 const CLOSED_INTERVAL: f64 = 5.0;
@@ -85,14 +87,18 @@ pub struct HubApp {
     notice: Option<String>,
     /// When the window opened. egui's own clock stands still while it is minimized.
     opened: Instant,
-    /// When to ask for new releases again, in seconds since `opened`.
-    next_check: f64,
+    /// When new releases were asked for last, in seconds since `opened`.
+    last_check: f64,
     /// Answers of the running checks that are still to come.
     unanswered: usize,
     /// New builds the user knows of: seen in the window or told on the desktop.
     known: HashMap<AppId, u64>,
-    /// The system draws the title bar, not the hub.
-    system_frame: bool,
+    /// The user's choices; shared with the thread that saves them.
+    prefs: Arc<Mutex<Prefs>>,
+    /// The open section of the settings page (`None` = the apps are shown).
+    page: Option<Page>,
+    /// How much space things take, once it is counted.
+    space: Option<Space>,
     screenshot: Option<Screenshot>,
 }
 
@@ -147,7 +153,8 @@ struct Screenshot {
 impl HubApp {
     /// A window that starts checking every catalog app.
     pub fn new(services: Services, ctx: egui::Context) -> Self {
-        look::apply(&ctx, services.computer.store().settings().light());
+        let prefs = services.computer.store().settings().prefs();
+        look::apply(&ctx, &prefs);
         let (tx, rx) = mpsc::channel();
         let reply = Reply { tx, ctx };
         refresh(
@@ -167,7 +174,6 @@ impl HubApp {
             Some((card.info.id, build))
         });
         let tried = tried.collect();
-        let system_frame = services.computer.store().settings().system_frame();
         let unanswered = services.computer.checked().count();
         HubApp {
             cards,
@@ -190,10 +196,12 @@ impl HubApp {
             closing: false,
             notice: None,
             opened: Instant::now(),
-            next_check: CHECK_INTERVAL,
+            last_check: 0.0,
             unanswered,
             known: HashMap::new(),
-            system_frame,
+            prefs: Arc::new(Mutex::new(prefs)),
+            page: None,
+            space: None,
             screenshot: None,
         }
     }
@@ -222,6 +230,18 @@ impl HubApp {
             if matches!(msg, Msg::Latest(..)) {
                 self.unanswered = self.unanswered.saturating_sub(1);
             }
+            let msg = match msg {
+                Msg::Space(space) => {
+                    self.space = Some(space);
+                    continue;
+                }
+                Msg::Overview(text) => {
+                    self.reply.ctx.copy_text(text);
+                    self.notice = Some(COPIED.to_owned());
+                    continue;
+                }
+                msg => msg,
+            };
             let id = match &msg {
                 Msg::Local(id, _)
                 | Msg::Latest(id, _)
@@ -230,7 +250,7 @@ impl HubApp {
                 | Msg::Closed(id, _)
                 | Msg::Report(id, _)
                 | Msg::Problem(id, _) => *id,
-                Msg::HubUpdated => AppId::Hub,
+                Msg::HubUpdated | Msg::Space(_) | Msg::Overview(_) => AppId::Hub,
             };
             let skipped = match &msg {
                 Msg::JobDone(..) => self.services.computer.store().settings().skipped(id),
@@ -297,6 +317,7 @@ impl HubApp {
                     self.reply.ctx.send_viewport_cmd(close);
                 }
                 Msg::Problem(_, text) => card.message = Some(text),
+                Msg::Space(_) | Msg::Overview(_) => {}
             }
         }
     }
@@ -449,7 +470,8 @@ impl HubApp {
             }
             Action::InstallOlder(id, build) => self.go_back(id, build),
             Action::ShowVersions(id) => {
-                if let Some(repo) = self.card(id).map(|c| c.info.repo) {
+                let apps = catalog().iter().chain([&HUB]);
+                if let Some(repo) = apps.into_iter().find(|a| a.id == id).map(|a| a.repo) {
                     self.open(format!("https://github.com/{repo}/releases"));
                 }
             }
@@ -462,7 +484,7 @@ impl HubApp {
                 });
                 if let Some(text) = report {
                     self.reply.ctx.copy_text(text);
-                    self.notice = Some("Copied: paste it into the chat with Claude".to_owned());
+                    self.notice = Some(COPIED.to_owned());
                 }
             }
             Action::ChangeAuto(id) => {
@@ -490,18 +512,50 @@ impl HubApp {
             }
             Action::InstallChosen => self.install_chosen(),
             Action::StopChoosing => self.chosen = None,
-            Action::ChangeLook => {
-                let light = self.reply.ctx.theme() == egui::Theme::Dark;
-                look::set_light(&self.reply.ctx, light);
-                save_look(self.services.computer.clone(), self.reply.ctx.clone());
+            Action::OpenSettings(page) => {
+                if page == Page::Storage && self.page != Some(page) {
+                    self.space = None;
+                    count_space(self.services.computer.clone(), false, self.reply.clone());
+                }
+                self.page = Some(page);
             }
-            Action::ChangeFrame => {
-                self.system_frame = !self.system_frame;
-                let command = egui::ViewportCommand::Decorations(self.system_frame);
-                self.reply.ctx.send_viewport_cmd(command);
-                save_frame(self.services.computer.clone());
+            Action::CloseSettings => self.page = None,
+            Action::SetPrefs(prefs) => self.set_prefs(prefs),
+            Action::DeleteDownloads if self.job.is_some() => {}
+            Action::DeleteDownloads => {
+                self.space = None;
+                count_space(self.services.computer.clone(), true, self.reply.clone());
+            }
+            Action::CopyOverview => {
+                let apps = self.cards.iter().map(|card| {
+                    let newest = latest_text(card.latest.as_ref());
+                    let newest = newest.trim_start_matches("Newest: ").to_owned();
+                    (card.info, card.installed.clone(), newest)
+                });
+                let hub = self.services.computer.hub.as_ref().map(|h| h.build);
+                let installer = self.services.installer.clone();
+                write_overview(installer, hub, apps.collect(), self.reply.clone());
             }
         }
+    }
+
+    /// The user's choices.
+    fn prefs(&self) -> Prefs {
+        *self.prefs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Follows the user's new choices and remembers them.
+    fn set_prefs(&mut self, prefs: Prefs) {
+        let before = std::mem::replace(
+            &mut *self.prefs.lock().unwrap_or_else(PoisonError::into_inner),
+            prefs,
+        );
+        look::change(&self.reply.ctx, &prefs);
+        if before.system_frame != prefs.system_frame {
+            let command = egui::ViewportCommand::Decorations(prefs.system_frame);
+            self.reply.ctx.send_viewport_cmd(command);
+        }
+        save_prefs(self.services.computer.clone(), self.prefs.clone());
     }
 
     /// Checks everything again, unless something is being installed.
@@ -550,7 +604,7 @@ impl HubApp {
             }
         }
         let in_front = ctx.input(|i| i.raw.focused && i.raw.viewport().minimized != Some(true));
-        if news.is_empty() || in_front {
+        if news.is_empty() || in_front || !self.prefs().messages {
             return;
         }
         let attention = egui::UserAttentionType::Informational;
@@ -559,10 +613,15 @@ impl HubApp {
         tell(self.services.installer.clone(), title, OPEN_THE_HUB);
     }
 
+    /// When to ask for new releases again, in seconds since `opened` (`None` = never).
+    fn next_check(&self) -> Option<f64> {
+        Some(self.last_check + self.prefs().check.seconds()?)
+    }
+
     /// Asks for new releases if the last time is long ago; `now`: seconds since `opened`.
-    fn check_hourly(&mut self, now: f64) {
-        if now >= self.next_check {
-            self.next_check = now + CHECK_INTERVAL;
+    fn check_again(&mut self, now: f64) {
+        if self.next_check().is_some_and(|next| now >= next) {
+            self.last_check = now;
             self.unanswered += self.services.computer.checked().count();
             let services = &self.services;
             check_releases(
@@ -806,8 +865,10 @@ impl HubApp {
     /// the next waiting update, looking for new builds, and guarding against closing.
     fn step(&mut self, ctx: &egui::Context) {
         let now = self.opened.elapsed().as_secs_f64();
-        self.check_hourly(now);
-        ctx.request_repaint_after(Duration::from_secs_f64((self.next_check - now).max(0.0)));
+        self.check_again(now);
+        if let Some(next) = self.next_check() {
+            ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.0)));
+        }
         self.drain();
         self.ask_for_missed();
         self.look_for_closed(now);
@@ -902,13 +963,15 @@ impl eframe::App for HubApp {
                 ui.label(notice);
             });
         }
+        let prefs = self.prefs();
         let mut actions = egui::Panel::top("header")
             .frame(look::background(ui.style()).inner_margin(0))
             .show_separator_line(false)
             .show(ui, |ui| {
                 let jobs = self.jobs();
                 let env = &self.services.computer.env;
-                header_ui(ui, &self.cards, env, jobs, self.system_frame)
+                let frame = prefs.system_frame;
+                header_ui(ui, &self.cards, env, jobs, frame, self.page.is_some())
             })
             .inner;
         if let (Some(own), Some(hub)) = (&self.own, &self.services.computer.hub) {
@@ -925,14 +988,28 @@ impl eframe::App for HubApp {
             .frame(look::background(ui.style()))
             .show(ui, |ui| {
                 let jobs = self.jobs();
-                hub_ui(ui, &self.cards, &self.services.computer.env, jobs)
+                let computer = &self.services.computer;
+                match self.page {
+                    Some(page) => settings_ui(
+                        ui,
+                        Shown {
+                            page,
+                            prefs,
+                            cards: &self.cards,
+                            build: computer.hub.as_ref().map(|h| h.build),
+                            space: self.space.as_ref(),
+                            busy: jobs.running.is_some(),
+                        },
+                    ),
+                    None => hub_ui(ui, &self.cards, &computer.env, jobs, prefs.available),
+                }
             })
             .inner;
         actions.extend(more);
         for action in actions {
             self.execute(action);
         }
-        if !self.system_frame {
+        if !self.prefs().system_frame {
             window_bar::frame(ui);
         }
         self.maybe_screenshot(&ctx);
@@ -943,6 +1020,7 @@ impl eframe::App for HubApp {
 mod tests {
     use hub_core::catalog::AppInfo;
     use hub_core::install::InstallKind;
+    use hub_core::prefs::{CheckEvery, Mode};
 
     use super::*;
     use crate::computer::OwnCopy;
@@ -1507,9 +1585,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
         assert_eq!(app.reply.ctx.theme(), egui::Theme::Dark);
-        app.execute(Action::ChangeLook);
+        let light = Prefs {
+            mode: Mode::Light,
+            ..Prefs::default()
+        };
+        app.execute(Action::SetPrefs(light));
         assert_eq!(app.reply.ctx.theme(), egui::Theme::Light);
-        while !app.services.computer.store().settings().light() {
+        while app.services.computer.store().settings().prefs() != light {
             std::thread::yield_now();
         }
 
@@ -1518,16 +1600,22 @@ mod tests {
     }
 
     #[test]
-    fn the_chosen_title_bar_is_kept() {
+    fn the_settings_page_opens_counts_and_copies() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
-        assert!(!app.system_frame, "the hub draws its own buttons");
-        app.execute(Action::ChangeFrame);
-        assert!(app.system_frame);
-        while !app.services.computer.store().settings().system_frame() {
-            std::thread::yield_now();
-        }
-        assert!(HubApp::new(app.services, egui::Context::default()).system_frame);
+        app.execute(Action::OpenSettings(Page::Storage));
+        assert_eq!(app.page, Some(Page::Storage));
+        take_next(&mut app);
+        assert_eq!(app.space.as_ref().map(|s| s.downloads), Some(0));
+        app.execute(Action::DeleteDownloads);
+        assert!(app.space.is_none());
+        take_next(&mut app);
+        assert!(app.space.is_some());
+        app.execute(Action::CopyOverview);
+        take_next(&mut app);
+        assert_eq!(app.notice.as_deref(), Some(COPIED));
+        app.execute(Action::CloseSettings);
+        assert!(app.page.is_none());
     }
 
     #[test]
@@ -1544,13 +1632,20 @@ mod tests {
     }
 
     #[test]
-    fn new_releases_are_asked_for_every_hour() {
+    fn new_releases_are_asked_for_as_often_as_chosen() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
-        app.check_hourly(CHECK_INTERVAL - 1.0);
-        assert_eq!(app.next_check, CHECK_INTERVAL);
-        app.check_hourly(CHECK_INTERVAL + 5.0);
-        assert_eq!(app.next_check, 2.0 * CHECK_INTERVAL + 5.0);
+        let six = 6.0 * 3600.0;
+        assert_eq!(app.next_check(), Some(six));
+        app.check_again(six - 1.0);
+        assert_eq!(app.last_check, 0.0);
+        app.check_again(six + 5.0);
+        assert_eq!(app.next_check(), Some(2.0 * six + 5.0));
+        app.execute(Action::SetPrefs(Prefs {
+            check: CheckEvery::Start,
+            ..Prefs::default()
+        }));
+        assert_eq!(app.next_check(), None);
         // The card stays as it is until the answer arrives.
         assert!(app.cards[0].installed.is_some() && app.cards[0].latest.is_some());
         while app.cards[0].latest != Some(Err(FetchError::NoRelease)) {

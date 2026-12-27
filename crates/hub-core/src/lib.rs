@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod command;
 pub mod install;
 pub mod package;
+pub mod prefs;
 pub mod release;
 pub mod report;
 pub mod running;

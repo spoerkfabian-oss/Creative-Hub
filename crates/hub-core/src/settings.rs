@@ -1,4 +1,4 @@
-//! What the hub remembers: folders the user chose, builds the hub installed and its look.
+//! What the hub remembers: folders the user chose, builds the hub installed and the user's choices.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::catalog::{catalog, AppId, Platform};
 use crate::install::{Fingerprint, Record};
+use crate::prefs::Prefs;
 
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
@@ -25,8 +26,7 @@ pub struct Settings {
     auto: BTreeSet<&'static str>,
     /// Builds whose install the user stopped or that could not be installed.
     stopped: BTreeMap<&'static str, u64>,
-    light: bool,
-    system_frame: bool,
+    prefs: Prefs,
 }
 
 impl Settings {
@@ -103,24 +103,14 @@ impl Settings {
         self.stopped.insert(id.key(), build);
     }
 
-    /// Whether the user chose the light look instead of the dark one.
-    pub fn light(&self) -> bool {
-        self.light
+    /// The user's choices on the settings page.
+    pub fn prefs(&self) -> Prefs {
+        self.prefs
     }
 
-    /// Remembers whether the user wants the light look.
-    pub fn set_light(&mut self, light: bool) {
-        self.light = light;
-    }
-
-    /// Whether the user chose the system's title bar instead of the hub's own window buttons.
-    pub fn system_frame(&self) -> bool {
-        self.system_frame
-    }
-
-    /// Changes between the system's title bar and the hub's own window buttons.
-    pub fn change_frame(&mut self) {
-        self.system_frame = !self.system_frame;
+    /// Remembers the user's choices on the settings page.
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
     }
 
     /// Reads the file's text; entries that make no sense are left out.
@@ -132,8 +122,7 @@ impl Settings {
             _ => return Err(Unreadable::Damaged),
         }
         let mut settings = Settings {
-            light: value["light"] == true,
-            system_frame: value["system_frame"] == true,
+            prefs: Prefs::parse(&value),
             ..Settings::default()
         };
         for id in catalog().iter().map(|a| a.id) {
@@ -196,15 +185,11 @@ impl Settings {
                 apps.insert(id.key().to_owned(), Value::Object(app));
             }
         }
-        Some(format!(
-            "{:#}\n",
-            json!({
-                "version": VERSION,
-                "apps": apps,
-                "light": self.light,
-                "system_frame": self.system_frame,
-            })
-        ))
+        let mut file = serde_json::Map::new();
+        file.insert("version".to_owned(), json!(VERSION));
+        file.insert("apps".to_owned(), Value::Object(apps));
+        self.prefs.write(&mut file);
+        Some(format!("{:#}\n", Value::Object(file)))
     }
 }
 
@@ -313,8 +298,10 @@ mod tests {
             .change(|s| {
                 s.set_folder(AppId::Ungine, PathBuf::from("/spiele/Übung"));
                 s.set_record(AppId::Musiton, Some(record(42)));
-                s.set_light(true);
-                s.change_frame();
+                s.set_prefs(Prefs {
+                    messages: false,
+                    ..Prefs::default()
+                });
                 s.change_auto(AppId::Musiton);
                 s.stop(AppId::Musiton, 43);
             })
@@ -322,8 +309,7 @@ mod tests {
         let again = Store::load(file.clone());
         assert_eq!(again.settings(), store.settings());
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
-        assert!(again.settings().light());
-        assert!(again.settings().system_frame());
+        assert!(!again.settings().prefs().messages);
         assert!(again.settings().auto(AppId::Musiton));
         assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
         store
