@@ -1,19 +1,22 @@
 //! Background work: checks, installs, starting apps and choosing folders, off the UI thread.
 //! Every result goes back over a channel, and `ctx` is asked to repaint.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc::Sender, Arc, Mutex, PoisonError};
 
-use hub_core::backup::{contents, restore, BackupError, Kind, Part};
+use hub_core::backup::{contents, restore, BackupError, Contents, Kind, Part};
 use hub_core::catalog::{app as app_info, AppId, AppInfo, HUB};
 use hub_core::install::Installed;
 use hub_core::prefs::Prefs;
 use hub_core::release::Release;
 use hub_core::report::{overview, report, Facts};
+use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, JobError, Progress, Stage};
+use crate::projects_view::Projects;
 use crate::settings_view::{part_name, size_text, Backups, Space};
 
 /// A result from the background.
@@ -40,7 +43,9 @@ pub enum Msg {
     /// What there is to back up, and the backups made so far.
     Backups(Backups),
     /// What is in the backup with this file, or why it cannot be read.
-    Parts(PathBuf, Result<Vec<Part>, String>),
+    Parts(PathBuf, Result<Contents, String>),
+    /// The projects of all apps.
+    Projects(Projects),
     /// Backing up or bringing back ended; what the window says about it.
     BackupDone(String),
     /// The hub was updated and starts again: this window has to close.
@@ -418,17 +423,38 @@ pub fn save_auto(computer: Arc<Computer>, id: AppId) {
     });
 }
 
-/// Starts the program file `program` of `app` and reports if it ends with an error.
+/// Looks for the projects of all apps.
+pub fn look_for_projects(computer: Arc<Computer>, reply: Reply) {
+    std::thread::spawn(move || reply.send(Msg::Projects(Projects::look(&computer))));
+}
+
+/// Changes the user's collections of projects and remembers them.
+pub fn change_collections(
+    computer: Arc<Computer>,
+    change: impl FnOnce(&mut Settings) + Send + 'static,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let saved = computer.store().change(change);
+        reply.send(Msg::Projects(Projects::look(&computer)));
+        if let Err(e) = saved {
+            reply.send(Msg::Notice(format!("The change could not be saved: {e}")));
+        }
+    });
+}
+
+/// Starts the program file `program` of `app` with `args` and reports if it ends with an error.
 pub fn start(
     installer: Arc<dyn Installer>,
     computer: Arc<Computer>,
     app: &'static AppInfo,
     program: PathBuf,
+    args: Vec<OsString>,
     reply: Reply,
 ) {
     std::thread::spawn(move || {
         let output = computer.output_file(app.id);
-        let problem = match installer.run_app(&program, output.as_deref()) {
+        let problem = match installer.run_app(&program, &args, output.as_deref()) {
             Ok(true) => return,
             Ok(false) => format!("{} ended with an error", app.name),
             Err(e) => format!("The app could not be started: {e}"),

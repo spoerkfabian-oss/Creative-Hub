@@ -1,5 +1,6 @@
 //! The real system: downloads, running programs, installers.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -142,9 +143,10 @@ fn shorten(file: &Path, most: u64) -> std::io::Result<()> {
 }
 
 /// Starts the program file `program`; its messages about problems go to `output`.
-fn launch(program: &Path, output: Stdio) -> std::io::Result<Child> {
+fn launch(program: &Path, args: &[OsString], output: Stdio) -> std::io::Result<Child> {
     let mut run = Command::new(program);
-    run.stdin(Stdio::null())
+    run.args(args)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(output);
     #[cfg(windows)]
@@ -180,13 +182,18 @@ impl Installer for RealSystem {
     }
 
     fn start(&self, program: &Path) -> std::io::Result<()> {
-        let mut child = launch(program, Stdio::null())?;
+        let mut child = launch(program, &[], Stdio::null())?;
         // Waited for, so no finished process is left behind.
         std::thread::spawn(move || child.wait());
         Ok(())
     }
 
-    fn run_app(&self, program: &Path, output: Option<&Path>) -> std::io::Result<bool> {
+    fn run_app(
+        &self,
+        program: &Path,
+        args: &[OsString],
+        output: Option<&Path>,
+    ) -> std::io::Result<bool> {
         // A file and not a pipe: the app may outlive the hub. Without it only the report of a
         // problem says less.
         let file = output.and_then(|path| {
@@ -195,7 +202,7 @@ impl Installer for RealSystem {
             options.append(true).open(path).ok()
         });
         let stdio = file.map_or_else(Stdio::null, Stdio::from);
-        let mut child = launch(program, stdio)?;
+        let mut child = launch(program, args, stdio)?;
         std::thread::scope(|scope| {
             let (ended, end) = mpsc::channel::<()>();
             if let Some(file) = output {
@@ -303,7 +310,7 @@ mod tests {
             std::fs::set_permissions(&program, mode).unwrap();
             // Another test may be starting a program and still hold the new file open.
             let ended = loop {
-                match RealSystem::default().run_app(&program, Some(&output)) {
+                match RealSystem::default().run_app(&program, &[], Some(&output)) {
                     Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
                     ended => break ended.unwrap(),
                 }

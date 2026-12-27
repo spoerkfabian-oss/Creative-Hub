@@ -16,6 +16,9 @@ working in another window. A card with an update says what is new, also in build
 If an app is still open, its update waits and starts when you close it, as long as the hub stays open.
 "Update automatically" in the "•••" menu installs new builds of that app without a click while the hub is open (Linux still asks for your password).
 "Report a problem…" puts together app, build, system and the last error output, ready to paste into a chat; the hub sends nothing itself.
+"Projects" lists what you opened last in Ungine, Musiton and Knowlify and opens it in the right app. A collection keeps a game, its songs and its notes together: "Open all" opens everything in it.
+"Guide" is a small book about the hub, with a page for every app. In a narrow window it is under "Settings" > "General".
+Moving to another computer: make a backup, install the hub there, choose the folder with the backup under "Settings" > "Backup", then "Show…": "Install" gets the missing apps, "Bring all back" the projects and settings.
 "Settings" holds the look (dark, light, like the system), six colours, the text size, how often to look for builds, desktop messages, and how much space the apps take.
 "Settings" > "Backup" saves the settings of all apps, the projects that Ungine, Musiton and Knowlify opened last, and folders you add yourself into one `.zip` file; "Show…" brings single things or everything back, without overwriting anything. Sounds and presets of Ambiton and Soundify are only in it if you add their folder. Not in it: Ungine's keys for signing games, and sounds that a song only links to.
 "Install several…" installs all the apps you tick, one after the other. "Remove…" removes an app again

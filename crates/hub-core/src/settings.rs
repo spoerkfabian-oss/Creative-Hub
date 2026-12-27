@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::catalog::{catalog, AppId, Platform};
 use crate::install::{Fingerprint, Record};
 use crate::prefs::Prefs;
+use crate::projects::{Collection, Project, WITH_PROJECTS};
 
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
@@ -31,6 +32,32 @@ pub struct Settings {
     backup_folder: Option<PathBuf>,
     /// The user's own folders that are backed up too.
     backup_extra: Vec<PathBuf>,
+    collections: Vec<Collection>,
+}
+
+/// The collections in the settings file; what is damaged is left out.
+fn read_collections(value: &Value) -> Vec<Collection> {
+    let project = |value: &Value| {
+        let key = value["app"].as_str()?;
+        let app = WITH_PROJECTS.iter().find(|a| a.key() == key)?;
+        let path = PathBuf::from(value["path"].as_str()?);
+        path.is_absolute().then_some(Project { app: *app, path })
+    };
+    let mut all: Vec<Collection> = Vec::new();
+    for value in value.as_array().into_iter().flatten() {
+        let Some(name) = value["name"].as_str() else {
+            continue;
+        };
+        if all.iter().any(|c| c.name == name) {
+            continue;
+        }
+        let projects = value["projects"].as_array().into_iter().flatten();
+        all.push(Collection {
+            name: name.to_owned(),
+            projects: projects.filter_map(project).collect(),
+        });
+    }
+    all
 }
 
 impl Settings {
@@ -144,6 +171,40 @@ impl Settings {
         self.backup_extra.retain(|f| f != folder);
     }
 
+    /// The user's collections of projects.
+    pub fn collections(&self) -> &[Collection] {
+        &self.collections
+    }
+
+    /// Adds an empty collection, unless there is one with this name.
+    pub fn add_collection(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() && !self.collections.iter().any(|c| c.name == name) {
+            self.collections.push(Collection {
+                name: name.to_owned(),
+                projects: Vec::new(),
+            });
+        }
+    }
+
+    /// Removes a collection; its projects stay where they are.
+    pub fn remove_collection(&mut self, name: &str) {
+        self.collections.retain(|c| c.name != name);
+    }
+
+    /// Puts `project` into the collection `name`, or takes it out if it is in there.
+    pub fn change_collection(&mut self, name: &str, project: Project) {
+        let mut all = self.collections.iter_mut();
+        if let Some(collection) = all.find(|c| c.name == name) {
+            match collection.projects.iter().position(|p| *p == project) {
+                Some(at) => {
+                    collection.projects.remove(at);
+                }
+                None => collection.projects.push(project),
+            }
+        }
+    }
+
     /// Reads the file's text; entries that make no sense are left out.
     fn parse(text: &str) -> Result<Self, Unreadable> {
         let value: Value = serde_json::from_str(text).map_err(|_| Unreadable::Damaged)?;
@@ -154,6 +215,7 @@ impl Settings {
         }
         let mut settings = Settings {
             prefs: Prefs::parse(&value),
+            collections: read_collections(&value["collections"]),
             backup_folder: value["backup"]["folder"].as_str().map(PathBuf::from),
             ..Settings::default()
         };
@@ -225,6 +287,16 @@ impl Settings {
         file.insert("version".to_owned(), json!(VERSION));
         file.insert("apps".to_owned(), Value::Object(apps));
         self.prefs.write(&mut file);
+        let mut collections = Vec::new();
+        for collection in &self.collections {
+            let mut projects = Vec::new();
+            for project in &collection.projects {
+                let path = project.path.to_str()?;
+                projects.push(json!({ "app": project.app.key(), "path": path }));
+            }
+            collections.push(json!({ "name": collection.name, "projects": projects }));
+        }
+        file.insert("collections".to_owned(), json!(collections));
         let mut backup = serde_json::Map::new();
         if let Some(folder) = self.backup_folder() {
             backup.insert("folder".to_owned(), json!(folder.to_str()?));
@@ -332,8 +404,47 @@ mod tests {
     }
 
     #[test]
+    fn collections_are_kept_and_damaged_ones_left_out() {
+        let project = |app, name: &str| Project {
+            app,
+            path: std::env::temp_dir().join(name),
+        };
+        let game = project(AppId::Ungine, "Maze.ungineproj");
+        let song = project(AppId::Musiton, "Song.musiton");
+        let mut settings = Settings::default();
+        settings.add_collection(" Maze ");
+        settings.add_collection("Maze");
+        settings.add_collection("  ");
+        settings.add_collection("Old");
+        for project in [&game, &song, &game, &game] {
+            settings.change_collection("Maze", project.clone());
+        }
+        settings.change_collection("unknown", game.clone());
+        settings.remove_collection("Old");
+        let maze = Collection {
+            name: "Maze".to_owned(),
+            projects: vec![song, game],
+        };
+        assert_eq!(settings.collections(), std::slice::from_ref(&maze));
+
+        let good = &json!([{ "name": "a", "projects": [
+            { "app": "ambiton", "path": "/x" },
+            { "app": "ungine", "path": "relative" },
+            7,
+        ]}, { "name": "a" }, { "projects": [] }]);
+        let read = read_collections(good);
+        assert_eq!(read.len(), 1);
+        assert!(read[0].projects.is_empty());
+        assert!(read_collections(&json!("damaged")).is_empty());
+    }
+
+    #[test]
     fn settings_survive_a_restart() {
         let tmp = tempfile::tempdir().unwrap();
+        let song = Project {
+            app: AppId::Musiton,
+            path: tmp.path().join("Song.musiton"),
+        };
         let file = tmp.path().join("hub").join("settings.json");
         let mut store = Store::load(file.clone());
         assert_eq!(store.settings(), &Settings::default());
@@ -347,6 +458,8 @@ mod tests {
                 });
                 s.change_auto(AppId::Musiton);
                 s.set_backup_folder(PathBuf::from("/usb"));
+                s.add_collection("Maze");
+                s.change_collection("Maze", song.clone());
                 s.add_backup_extra(PathBuf::from("/a"));
                 s.add_backup_extra(PathBuf::from("/a"));
                 s.add_backup_extra(PathBuf::from("/b"));
@@ -359,6 +472,7 @@ mod tests {
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
         assert!(!again.settings().prefs().messages);
         assert_eq!(again.settings().backup_folder(), Some(Path::new("/usb")));
+        assert_eq!(again.settings().collections()[0].projects, [song]);
         assert_eq!(again.settings().backup_extra(), [PathBuf::from("/a")]);
         assert!(again.settings().auto(AppId::Musiton));
         assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));

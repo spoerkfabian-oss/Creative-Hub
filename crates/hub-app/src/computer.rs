@@ -199,8 +199,13 @@ impl Computer {
 
     /// What a backup of `app`, or of everything, would hold.
     pub fn backup_plan(&self, app: Option<AppId>) -> Plan {
-        let extra = self.store().settings().backup_extra().to_vec();
-        backup::plan(&self.dirs, app, &extra)
+        let (extra, collected) = {
+            let store = self.store();
+            let all = store.settings().collections().iter();
+            let collected: Vec<_> = all.flat_map(|c| c.projects.clone()).collect();
+            (store.settings().backup_extra().to_vec(), collected)
+        };
+        backup::plan(&self.dirs, app, &extra, &collected)
     }
 
     /// Backs up `app`, or everything, into the chosen folder and deletes the oldest backups.
@@ -219,7 +224,11 @@ impl Computer {
             progress.set(done, all);
             progress.check().is_ok()
         };
-        let plan = self.backup_plan(app);
+        let mut plan = self.backup_plan(app);
+        if app.is_none() {
+            let installed = |a: &&AppInfo| self.detect(a) != Installed::NotInstalled;
+            plan.apps = catalog().iter().filter(installed).map(|a| a.id).collect();
+        }
         let made = backup::create(&plan, &folder, app, hub, (self.now)(), &watch)?;
         // One backup too many does no harm; the next one tries again.
         let _ = backup::remove_old(&folder, app, keep, &made.file);

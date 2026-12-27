@@ -1,5 +1,6 @@
 //! Installing, updating or removing one app: download, check, install, look at the result.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
@@ -176,9 +177,14 @@ pub trait Installer: Send + Sync {
     fn closed(&self, computer: &Computer, app: &AppInfo) -> bool;
     /// Starts the program file `program`.
     fn start(&self, program: &Path) -> std::io::Result<()>;
-    /// Starts the program file `program` and waits until it ends; whether it ended without an
-    /// error. What it writes about problems goes into the file `output`.
-    fn run_app(&self, program: &Path, output: Option<&Path>) -> std::io::Result<bool>;
+    /// Starts the program file `program` with `args` and waits until it ends; whether it ended
+    /// without an error. What it writes about problems goes into the file `output`.
+    fn run_app(
+        &self,
+        program: &Path,
+        args: &[OsString],
+        output: Option<&Path>,
+    ) -> std::io::Result<bool>;
     /// Name and version of the system, for problem reports.
     fn system_name(&self) -> String;
     /// Shows a message on the desktop, if the system can.

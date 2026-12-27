@@ -8,6 +8,7 @@ pub mod command;
 pub mod install;
 pub mod package;
 pub mod prefs;
+pub mod projects;
 pub mod release;
 pub mod report;
 pub mod running;

@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use egui::{vec2, Align, Button, Layout, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
-use hub_core::backup::{list, Backup, Item, Kind, Part, Plan};
+use hub_core::backup::{list, Backup, Contents, Item, Kind, Part, Plan};
 use hub_core::catalog::{app as app_info, AppId, HUB};
+use hub_core::install::Env;
 use hub_core::prefs::{Accent, CheckEvery, Choice, Prefs};
 
 use crate::computer::Computer;
@@ -106,8 +107,8 @@ impl Backups {
 pub struct OpenBackup {
     /// Its file.
     pub file: PathBuf,
-    /// Its parts, or why it cannot be read.
-    pub parts: Result<Vec<Part>, String>,
+    /// What is in it, or why it cannot be read.
+    pub contents: Result<Contents, String>,
 }
 
 /// The name of an app or the word for the user's own folders.
@@ -124,7 +125,7 @@ pub fn part_name(part: &Part) -> String {
 }
 
 /// How long ago `then` was, seen from `now`; both in seconds.
-fn ago(now: u64, then: u64) -> String {
+pub fn ago(now: u64, then: u64) -> String {
     let past = now.saturating_sub(then);
     let (count, unit) = match past {
         0..60 => return "Just now".to_owned(),
@@ -145,6 +146,8 @@ pub struct Shown<'a> {
     pub prefs: Prefs,
     /// The apps.
     pub cards: &'a [AppCard],
+    /// This computer.
+    pub env: &'a Env,
     /// Build of the running hub (`None` = built by hand).
     pub build: Option<u64>,
     /// How much space things take (`None` = still being counted).
@@ -208,7 +211,7 @@ pub fn settings_ui(ui: &mut Ui, shown: Shown<'_>) -> Vec<Action> {
 
 /// One setting: what it is and does on the left, its controls on the right. `add` places them
 /// from right to left.
-fn row(ui: &mut Ui, title: &str, text: &str, add: impl FnOnce(&mut Ui)) {
+pub fn row(ui: &mut Ui, title: &str, text: &str, add: impl FnOnce(&mut Ui)) {
     look::area(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             let width = (ui.available_width() - CONTROLS).max(120.0);
@@ -281,6 +284,10 @@ fn general_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         .map_or("Built by hand".to_owned(), |b| format!("Build {b}"));
     if button_row(ui, "Creative Hub", &build, true, "All versions") {
         actions.push(Action::ShowVersions(HUB.id));
+    }
+    let text = "A small book about the hub and every app";
+    if button_row(ui, "Guide", text, true, "Read") {
+        actions.push(Action::OpenGuide(0));
     }
     let text = "Lists also the apps that you can still install";
     if switch_row(ui, "Show available apps", text, prefs.available) {
@@ -395,7 +402,7 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         ui.add_space(8.0);
     }
     if let Some(open) = shown.open {
-        parts_ui(ui, open, shown.busy, actions);
+        parts_ui(ui, open, shown, actions);
         return;
     }
     let prefs = shown.prefs;
@@ -485,20 +492,21 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
 }
 
 /// A small heading between rows.
-fn heading(ui: &mut Ui, text: &str) {
+pub fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
     ui.weak(text);
     ui.add_space(4.0);
 }
 
 /// What is in a backup, to bring it back.
-fn parts_ui(ui: &mut Ui, open: &OpenBackup, busy: bool, actions: &mut Vec<Action>) {
+fn parts_ui(ui: &mut Ui, open: &OpenBackup, shown: Shown<'_>, actions: &mut Vec<Action>) {
+    let busy = shown.busy;
     let name = open.file.file_name().unwrap_or_default().to_string_lossy();
     if button_row(ui, "Backup", &name, true, "All backups") {
         actions.push(Action::CloseBackup);
     }
-    let parts = match &open.parts {
-        Ok(parts) => parts,
+    let contents = match &open.contents {
+        Ok(contents) => contents,
         Err(e) => {
             ui.label(e);
             return;
@@ -509,8 +517,17 @@ fn parts_ui(ui: &mut Ui, open: &OpenBackup, busy: bool, actions: &mut Vec<Action
     if button_row(ui, "Bring everything back", text, !busy, "Bring all back") {
         actions.push(Action::BringBack(None));
     }
+    let missing = shown.cards.iter().filter(|c| c.can_install(shown.env));
+    let missing = missing.filter(|c| contents.apps.contains(&c.info.id));
+    let missing: Vec<_> = missing.map(|c| c.info.name).collect();
+    if !missing.is_empty() {
+        let text = format!("Not on this computer yet: {}", missing.join(", "));
+        if button_row(ui, "Its apps", &text, !busy, "Install") {
+            actions.push(Action::InstallFromBackup);
+        }
+    }
     heading(ui, "In this backup:");
-    for part in parts {
+    for part in &contents.parts {
         let text = match part.kind {
             Kind::Settings(_) => "",
             Kind::Project => owner(part.app),
@@ -561,10 +578,11 @@ fn advanced_ui(ui: &mut Ui, _shown: Shown<'_>, actions: &mut Vec<Action>) {
 mod tests {
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+    use hub_core::install::Installed;
     use hub_core::prefs::{Mode, TextSize};
 
     use super::*;
-    use crate::view::tests::{portable, APP};
+    use crate::view::tests::{env, portable, release, APP};
 
     /// Opens `page` and clicks `clicks` one after the other.
     fn run(page: Page, clicks: &[&str]) -> Vec<Action> {
@@ -580,7 +598,12 @@ mod tests {
     ) -> Vec<Action> {
         let mut card = AppCard::checking(&APP);
         card.installed = Some(portable(Some(41)));
-        let cards = vec![card];
+        // This one is not installed yet.
+        let mut other = AppCard::checking(&APP);
+        other.installed = Some(Installed::NotInstalled);
+        other.latest = Some(Ok(release(Some(42), None)));
+        let cards = vec![card, other];
+        let env = env();
         let space = Space {
             apps: vec![(APP.id, 250_000_000)],
             downloads: 1_500_000,
@@ -591,6 +614,7 @@ mod tests {
                     page,
                     prefs: Prefs::default(),
                     cards: &cards,
+                    env: &env,
                     build: Some(12),
                     space: Some(&space),
                     busy: false,
@@ -728,18 +752,20 @@ mod tests {
         ] {
             assert_eq!(run_with(Page::Backup, look(), None, &[click]), [action]);
         }
-        let open = |parts| OpenBackup {
+        let open = |contents| OpenBackup {
             file: made.file.clone(),
-            parts,
+            contents,
         };
-        let parts = hub_core::backup::contents(&made.file).unwrap();
-        let last = parts.last().unwrap().folder.clone();
+        let contents = hub_core::backup::contents(&made.file).unwrap();
+        assert!(contents.apps.contains(&APP.id));
+        let last = contents.parts.last().unwrap().folder.clone();
         for (click, action) in [
             ("Bring all back", Action::BringBack(None)),
             ("Bring back", Action::BringBack(Some(last))),
             ("All backups", Action::CloseBackup),
+            ("Install", Action::InstallFromBackup),
         ] {
-            let open = Some(open(Ok(parts.clone())));
+            let open = Some(open(Ok(contents.clone())));
             assert_eq!(run_with(Page::Backup, look(), open, &[click]), [action]);
         }
         let damaged = Some(open(Err("damaged".to_owned())));
