@@ -96,3 +96,4 @@
 - 2026-12-27: German as a choice (agreed as "later"). The table was checked by letting all tests report texts without a translation; only names, paths and numbers were left. The system's own error texts come in the system's language.
 - 2026-12-27: One look for the suite needs no file of its own: the hub's settings file already holds what is needed, and a test keeps the names. Proposed in Knowledge, not agreed with any app yet, so the hub shows no switch for it.
 - 2026-12-27: The owner does not need one look for all apps. No app was asked; every app keeps its own.
+- 2026-12-27: "Send to Musiton" started after all (owner): a shared folder, no program is started and no port is used, so it also works while Musiton is closed. The contract stands in Knowledge (`Creative-Hub.md`); the three apps build it, the hub only adds the folder for received sounds to its backups once Musiton names it.
