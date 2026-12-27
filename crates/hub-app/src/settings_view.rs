@@ -289,6 +289,21 @@ fn general_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     if button_row(ui, "Guide", text, true, "Read") {
         actions.push(Action::OpenGuide(0));
     }
+    let text = "When you close the window, a symbol stays beside the clock and goes on looking \
+                for new builds";
+    if switch_row(ui, "Go on without a window", text, prefs.background) {
+        actions.push(Action::SetPrefs(Prefs {
+            background: !prefs.background,
+            ..prefs
+        }));
+    }
+    let text = "Without a window, only the symbol beside the clock";
+    if switch_row(ui, "Start with the computer", text, prefs.autostart) {
+        actions.push(Action::SetPrefs(Prefs {
+            autostart: !prefs.autostart,
+            ..prefs
+        }));
+    }
     let text = "Lists also the apps that you can still install";
     if switch_row(ui, "Show available apps", text, prefs.available) {
         actions.push(Action::SetPrefs(Prefs {

@@ -36,6 +36,8 @@ pub enum Msg {
     Report(AppId, String),
     /// How much space things take.
     Space(Space),
+    /// Starting with the computer could not be switched on (or off), and why.
+    NoAutostart(bool, String),
     /// What the window says at its lower edge.
     Notice(String),
     /// The state of the hub and all apps, ready to copy.
@@ -150,7 +152,7 @@ pub fn install(
         }
         // A failed download is worth another try after the next start; asking for the password
         // again is not.
-        let stopped = matches!(result, Err(JobError::Cancelled))
+        let stopped = (matches!(result, Err(JobError::Cancelled)) && !progress.leaving())
             || (result.is_err() && progress.stage() == Stage::Installing);
         if let (true, None, Some(build)) = (stopped, decision.skip, release.version.build) {
             // Not saved means only that an automatic update tries it again after the next start.
@@ -388,6 +390,38 @@ pub fn save_prefs(computer: Arc<Computer>, prefs: Arc<Mutex<Prefs>>) {
         let prefs = *prefs.lock().unwrap_or_else(PoisonError::into_inner);
         // Not saved means only that the hub starts with the former choices.
         let _ = store.change(|s| s.set_prefs(prefs));
+    });
+}
+
+/// Remembers which new builds the user knows of.
+pub fn save_told(computer: Arc<Computer>, builds: Vec<(AppId, u64)>) {
+    std::thread::spawn(move || {
+        // Not saved means only that the user is told again.
+        let _ = computer.store().change(|s| {
+            for (id, build) in builds {
+                s.tell(id, build);
+            }
+        });
+    });
+}
+
+/// Makes the system start the hub, `program`, with the computer, or no longer.
+pub fn start_with_computer(
+    installer: Arc<dyn Installer>,
+    program: Option<PathBuf>,
+    on: bool,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let done = match program {
+            Some(program) => installer
+                .start_with_computer(&program, on)
+                .map_err(|e| e.to_string()),
+            None => Err("this hub was built by hand".to_owned()),
+        };
+        if let Err(e) = done {
+            reply.send(Msg::NoAutostart(on, e));
+        }
     });
 }
 

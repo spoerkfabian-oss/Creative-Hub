@@ -7,11 +7,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
+use hub_core::backup::UserDirs;
 use hub_core::catalog::{AppInfo, Platform};
-use hub_core::command::{desktop_message, CommandLine};
+use hub_core::command::{desktop_message, linux_autostart, windows_autostart, CommandLine};
 use hub_core::release::Release;
 use hub_core::running::Process;
 
+use crate::background::ARG;
 use crate::computer::Computer;
 use crate::job::{closed, install, remove, system_root, Installer, JobError, Progress, System};
 use crate::worker::end_of;
@@ -162,6 +164,21 @@ fn launch(program: &Path, args: &[OsString], output: Stdio) -> std::io::Result<C
     run.spawn()
 }
 
+/// Writes or deletes the hub's entry in `dir`, the folder of what a Linux desktop starts.
+fn set_autostart(dir: &Path, program: &Path, on: bool) -> std::io::Result<()> {
+    let file = dir.join("creative-hub.desktop");
+    if on {
+        let text = linux_autostart(program, ARG);
+        let text = text.ok_or_else(|| std::io::Error::other("the hub's folder has an odd name"))?;
+        std::fs::create_dir_all(dir)?;
+        return std::fs::write(file, text);
+    }
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 impl Installer for RealSystem {
     fn install(
         &self,
@@ -227,6 +244,22 @@ impl Installer for RealSystem {
         }
     }
 
+    fn start_with_computer(&self, program: &Path, on: bool) -> std::io::Result<()> {
+        let refused = |text: &str| std::io::Error::other(text);
+        if Platform::current() == Platform::Windows {
+            let command = windows_autostart(on.then_some((program, ARG)), &system_root());
+            // What is not there cannot be deleted, and that is fine.
+            return match self.run(&command)? {
+                Some(0) => Ok(()),
+                _ if !on => Ok(()),
+                _ => Err(refused("Windows refused it")),
+            };
+        }
+        let dir = UserDirs::detect().config;
+        let dir = dir.ok_or_else(|| refused("your home folder is unknown"))?;
+        set_autostart(&dir.join("autostart"), program, on)
+    }
+
     fn tell(&self, title: &str, text: &str) {
         let command = desktop_message(Platform::current(), title, text, &system_root());
         // Without it the user sees the news when they open the window.
@@ -237,6 +270,19 @@ impl Installer for RealSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_entry_for_the_start_is_written_and_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("autostart");
+        let program = Path::new("/opt/creative-hub/creative-hub");
+        set_autostart(&dir, program, false).unwrap();
+        set_autostart(&dir, program, true).unwrap();
+        let text = std::fs::read_to_string(dir.join("creative-hub.desktop")).unwrap();
+        assert!(text.contains("creative-hub\" --background\n"));
+        set_autostart(&dir, program, false).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
 
     #[test]
     fn long_output_is_shortened_while_it_is_written() {

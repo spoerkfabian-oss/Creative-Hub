@@ -204,7 +204,12 @@ const PLACES: [Place; 10] = [
         windows: "CreativeHub",
         linux: "creative-hub",
         data: false,
-        skip: &["settings.bad", "settings.new"],
+        skip: &[
+            "settings.bad",
+            "settings.new",
+            "background.lock",
+            "background.stop",
+        ],
     },
 ];
 
@@ -364,7 +369,7 @@ fn project_item(project: Project) -> Option<Item> {
     let item = whole(Some(app), root);
     Some(match app {
         AppId::Ungine => Item {
-            skip: &["Saved/Cache"],
+            skip: &["Saved/Cache", "Saved/Trash"],
             ..item
         },
         // A song may lie among other things, e.g. directly in "Documents".

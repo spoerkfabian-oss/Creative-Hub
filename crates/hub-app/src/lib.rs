@@ -1,6 +1,7 @@
 //! Creative Hub's window: app cards, background checks, and starting, installing and updating apps.
 
 pub mod app;
+pub mod background;
 pub mod computer;
 pub mod demo;
 pub mod github;

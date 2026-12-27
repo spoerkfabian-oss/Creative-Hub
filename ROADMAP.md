@@ -77,7 +77,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [ ] One look for the whole suite, chosen in the hub (contract first)
 - [x] "Update automatically", chosen per app
 - [x] Project folders: a game, its songs and notes together, opened with one click
-- [ ] Run in the background: start with the computer, sit beside the clock, report new builds without a window
+- [x] Run in the background: start with the computer, sit beside the clock, report new builds without a window
 - [ ] Hand sounds over: "Send to Musiton" in Ambiton and Soundify (contract first; built in those apps)
 - [x] Moving to another computer: install all apps of a backup (projects and settings can be brought back already)
 

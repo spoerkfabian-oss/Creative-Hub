@@ -39,6 +39,7 @@ const BOOK: [Chapter; 15] = [
             ("One app or all", "\"Update\" on a card updates that app, \"Update all\" at the top all of them, one after the other. The card says what is new."),
             ("The app is still open", "Nothing is replaced under a running app. Close it: the update then starts by itself."),
             ("Without a click", "Switch on \"Update automatically\" in the menu of a card, or under \"Settings\" > \"Updates\". There you also choose how often the hub looks for new builds."),
+            ("Without a window", "\"Settings\" > \"General\" > \"Go on without a window\": when you close the hub, a symbol stays beside the clock and tells you about new builds. \"Quit\" in its menu ends it."),
             ("Is it safe?", "Every download is checked before it is used. If something is wrong with it, nothing is installed."),
         ],
     },

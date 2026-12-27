@@ -23,6 +23,7 @@ crates/
    ├─ app.rs       # HubApp (eframe::App): holds the cards, drains the channel, execute(Action)
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ settings_view.rs # the settings page; pure drawing like view.rs
+   ├─ background.rs # the hub without a window: symbol beside the clock, one at a time
    ├─ projects_view.rs # the page with projects and collections; pure drawing
    ├─ guide.rs     # the guide: its text and pages
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
@@ -120,5 +121,13 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     remembers places, and its projects go into every backup.
 24. `backup.json` also names the installed apps (`apps`). "Install" on the page of a backup installs
     those that this computer lacks, exactly like "Install several…".
-25. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+25. `--background` runs the same `HubApp` without a window (`step_without_window`), with a symbol
+    from `tray-icon` (Linux over D-Bus with `ksni`, no GTK). It holds `background.lock` in the
+    settings folder. A window that opens writes `background.stop` and waits up to 3 seconds; the
+    background finishes an install, stops a download and ends. A closed window starts it again if
+    that is switched on. `Store::change` reads the file again first, so two hubs never undo each
+    other's changes. Which builds the user was told of is in the settings file (`told`).
+26. Starting with the computer: `~/.config/autostart/creative-hub.desktop`, or on Windows the value
+    `CreativeHub` under `HKCU\...\CurrentVersion\Run`. Both off at first.
+27. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

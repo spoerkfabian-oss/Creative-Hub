@@ -165,6 +165,10 @@ pub struct Prefs {
     pub keep: Keep,
     /// An app's settings and projects are backed up before it is updated.
     pub save_first: bool,
+    /// The hub goes on without a window when its window is closed.
+    pub background: bool,
+    /// It starts with the computer, without a window.
+    pub autostart: bool,
 }
 
 impl Default for Prefs {
@@ -179,6 +183,8 @@ impl Default for Prefs {
             available: true,
             keep: Keep::default(),
             save_first: false,
+            background: false,
+            autostart: false,
         }
     }
 }
@@ -202,6 +208,8 @@ impl Prefs {
             available: yes("available", default.available),
             keep: choice(file, "keep_backups").unwrap_or_default(),
             save_first: yes("backup_before_update", default.save_first),
+            background: yes("background", default.background),
+            autostart: yes("autostart", default.autostart),
         }
     }
 
@@ -218,6 +226,8 @@ impl Prefs {
             ("available", json!(self.available)),
             ("keep_backups", json!(self.keep.key())),
             ("backup_before_update", json!(self.save_first)),
+            ("background", json!(self.background)),
+            ("autostart", json!(self.autostart)),
         ] {
             file.insert(key.to_owned(), value);
         }
@@ -262,6 +272,8 @@ mod tests {
             available: false,
             keep: Keep::Ten,
             save_first: true,
+            background: true,
+            autostart: true,
         };
         let mut file = Map::new();
         prefs.write(&mut file);

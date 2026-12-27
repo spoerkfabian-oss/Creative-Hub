@@ -56,6 +56,11 @@ pub struct Computer {
     store: Mutex<Store>,
 }
 
+/// The folder with the hub's settings (`None` if the home folder is unknown).
+pub fn settings_folder() -> Option<PathBuf> {
+    Some(default_file()?.parent()?.to_path_buf())
+}
+
 /// The time of the real clock.
 pub fn real_time() -> u64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);

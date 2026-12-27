@@ -17,6 +17,7 @@ If an app is still open, its update waits and starts when you close it, as long 
 "Update automatically" in the "•••" menu installs new builds of that app without a click while the hub is open (Linux still asks for your password).
 "Report a problem…" puts together app, build, system and the last error output, ready to paste into a chat; the hub sends nothing itself.
 "Projects" lists what you opened last in Ungine, Musiton and Knowlify and opens it in the right app. A collection keeps a game, its songs and its notes together: "Open all" opens everything in it.
+Under "Settings" > "General", "Go on without a window" keeps the hub beside the clock when you close it, and "Start with the computer" starts it there. It looks for new builds and tells you about them; its menu has "Open Creative Hub", "Look for new builds" and "Quit". Both are off at first.
 "Guide" is a small book about the hub, with a page for every app. In a narrow window it is under "Settings" > "General".
 Moving to another computer: make a backup, install the hub there, choose the folder with the backup under "Settings" > "Backup", then "Show…": "Install" gets the missing apps, "Bring all back" the projects and settings.
 "Settings" holds the look (dark, light, like the system), six colours, the text size, how often to look for builds, desktop messages, and how much space the apps take.

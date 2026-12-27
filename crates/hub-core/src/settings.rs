@@ -27,6 +27,8 @@ pub struct Settings {
     auto: BTreeSet<&'static str>,
     /// Builds whose install the user stopped or that could not be installed.
     stopped: BTreeMap<&'static str, u64>,
+    /// Newest builds the user was told of or saw in the window.
+    told: BTreeMap<&'static str, u64>,
     prefs: Prefs,
     /// Where backups go.
     backup_folder: Option<PathBuf>,
@@ -134,6 +136,16 @@ impl Settings {
         self.stopped.insert(id.key(), build);
     }
 
+    /// The newest build of `id` that the user was told of.
+    pub fn told(&self, id: AppId) -> Option<u64> {
+        self.told.get(id.key()).copied()
+    }
+
+    /// Remembers that the user knows of `build` of `id`.
+    pub fn tell(&mut self, id: AppId, build: u64) {
+        self.told.insert(id.key(), build);
+    }
+
     /// The user's choices on the settings page.
     pub fn prefs(&self) -> Prefs {
         self.prefs
@@ -237,6 +249,9 @@ impl Settings {
             if let Some(build) = app["skipped"].as_u64() {
                 settings.skip(id, build);
             }
+            if let Some(build) = app["told"].as_u64() {
+                settings.tell(id, build);
+            }
             if let Some(build) = app["stopped"].as_u64() {
                 settings.stop(id, build);
             }
@@ -275,6 +290,9 @@ impl Settings {
             }
             if let Some(build) = self.skipped(id) {
                 app.insert("skipped".to_owned(), json!(build));
+            }
+            if let Some(build) = self.told(id) {
+                app.insert("told".to_owned(), json!(build));
             }
             if let Some(build) = self.stopped(id) {
                 app.insert("stopped".to_owned(), json!(build));
@@ -322,6 +340,8 @@ pub struct Store {
     settings: Settings,
     /// The file must not be overwritten: a newer hub wrote it, or it could not be read.
     locked: bool,
+    /// The last change could not be saved: the file does not have it.
+    unsaved: bool,
 }
 
 impl Store {
@@ -342,6 +362,7 @@ impl Store {
             file,
             settings,
             locked,
+            unsaved: false,
         }
     }
 
@@ -350,9 +371,23 @@ impl Store {
         &self.settings
     }
 
-    /// Changes the settings and saves them. They hold for this run even if saving fails.
+    /// Changes the settings and saves them. They hold for this run even if saving fails. What
+    /// another hub saved meanwhile (one in the background, or a second window) stays.
     pub fn change(&mut self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+        if !self.locked && !self.unsaved {
+            let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+            if let Ok(saved) = Settings::parse(&text) {
+                self.settings = saved;
+            }
+        }
         change(&mut self.settings);
+        let saved = self.save();
+        self.unsaved = saved.is_err();
+        saved
+    }
+
+    /// Writes the settings into the file.
+    fn save(&self) -> io::Result<()> {
         if self.locked {
             return Err(io::Error::other(
                 "the settings file belongs to a newer Creative Hub or cannot be read",
@@ -439,6 +474,20 @@ mod tests {
     }
 
     #[test]
+    fn two_hubs_do_not_undo_each_others_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        let mut one = Store::load(file.clone());
+        let mut two = Store::load(file.clone());
+        one.change(|s| s.tell(AppId::Musiton, 1)).unwrap();
+        two.change(|s| s.tell(AppId::Ungine, 2)).unwrap();
+        one.change(|s| s.tell(AppId::Ambiton, 3)).unwrap();
+        let all = Store::load(file).settings;
+        let told = [AppId::Musiton, AppId::Ungine, AppId::Ambiton].map(|id| all.told(id));
+        assert_eq!(told, [Some(1), Some(2), Some(3)]);
+    }
+
+    #[test]
     fn settings_survive_a_restart() {
         let tmp = tempfile::tempdir().unwrap();
         let song = Project {
@@ -457,6 +506,7 @@ mod tests {
                     ..Prefs::default()
                 });
                 s.change_auto(AppId::Musiton);
+                s.tell(AppId::Musiton, 44);
                 s.set_backup_folder(PathBuf::from("/usb"));
                 s.add_collection("Maze");
                 s.change_collection("Maze", song.clone());
@@ -476,6 +526,7 @@ mod tests {
         assert_eq!(again.settings().backup_extra(), [PathBuf::from("/a")]);
         assert!(again.settings().auto(AppId::Musiton));
         assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
+        assert_eq!(again.settings().told(AppId::Musiton), Some(44));
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();

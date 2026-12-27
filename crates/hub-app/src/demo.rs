@@ -94,6 +94,10 @@ impl Installer for DemoInstaller {
         true
     }
 
+    fn start_with_computer(&self, _: &Path, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
     fn tell(&self, _title: &str, _text: &str) {}
 }
 

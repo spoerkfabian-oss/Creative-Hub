@@ -87,3 +87,6 @@
 - 2026-12-27: "Back" is on the left, because "Update all" appears at the right end of the row and a double-click started updates.
 - 2026-12-27: Build 12 was never published: on `main` a test clicked a button outside its window, because a longer random folder name on Windows took more lines. Tests of pages with paths need a high window.
 - 2026-12-27: Known limits: collections are not brought back by a backup (the hub's own settings never are); the order of songs follows the time their file was changed, because Musiton's list has no times.
+- 2026-12-27: Builds 12 and 13 do not exist as releases; the settings page and backups came out as build 14.
+- 2026-12-27: Background: X closes the hub completely until "Go on without a window" is switched on (owner's choice). Tried on Linux with a stand-in for the symbol bar: symbol, menu, opening, closing, quitting. The Windows code only compiles and passes clippy; the symbol there and on real desktops is not tried. GNOME without an extension for such symbols shows none; messages come all the same.
+- 2026-12-27: Agreed with Ungine's session: `UngineEditor [project] --window terrain` comes, the first build with it will stand in Knowledge (`Ungine.md`, "Contracts"); until then the hub must not pass it. Generated worlds lie in the project folder, so backups have them; `Saved/Cache` and `Saved/Trash` are left out.
