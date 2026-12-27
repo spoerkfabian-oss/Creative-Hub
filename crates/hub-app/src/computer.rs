@@ -230,10 +230,10 @@ impl Computer {
             progress.check().is_ok()
         };
         let mut plan = self.backup_plan(app);
-        if app.is_none() {
-            let installed = |a: &&AppInfo| self.detect(a) != Installed::NotInstalled;
-            plan.apps = catalog().iter().filter(installed).map(|a| a.id).collect();
-        }
+        let mut apps: Vec<_> = catalog().iter().collect();
+        apps.retain(|a| app.is_none_or(|id| id == a.id));
+        apps.retain(|a| self.detect(a) != Installed::NotInstalled);
+        plan.apps = apps.iter().map(|a| a.id).collect();
         let made = backup::create(&plan, &folder, app, hub, (self.now)(), &watch)?;
         // One backup too many does no harm; the next one tries again.
         let _ = backup::remove_old(&folder, app, keep, &made.file);

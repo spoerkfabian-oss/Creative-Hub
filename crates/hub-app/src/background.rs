@@ -25,6 +25,18 @@ const LOCK: &str = "background.lock";
 /// Exists while the background is asked to end.
 const STOP: &str = "background.stop";
 
+/// Shared by all open windows.
+const WINDOW: &str = "window.lock";
+
+/// Notes in the folder `dir` that a window is open, until the result is dropped. Do that before
+/// [`end`]: then no background begins beside the window.
+pub fn window(dir: &Path) -> io::Result<File> {
+    fs::create_dir_all(dir)?;
+    let file = File::create(dir.join(WINDOW))?;
+    file.lock_shared()?;
+    Ok(file)
+}
+
 /// The right to run in the background; one program has it at a time.
 #[derive(Debug)]
 pub struct Turn {
@@ -34,14 +46,22 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// Takes the right, noted in the folder `dir`; `None` if another program has it.
-    pub fn take(dir: &Path) -> io::Result<Option<Self>> {
+    /// Takes the right, noted in the folder `dir`; `None` if another program has it or a window
+    /// is open. One that was asked to end but still installs something is waited for: `wait`
+    /// is called again and again.
+    pub fn take(dir: &Path, mut wait: impl FnMut()) -> io::Result<Option<Self>> {
         fs::create_dir_all(dir)?;
         let lock = File::create(dir.join(LOCK))?;
-        if lock.try_lock().is_err() {
+        let stop = dir.join(STOP);
+        while lock.try_lock().is_err() {
+            if !stop.exists() {
+                return Ok(None);
+            }
+            wait();
+        }
+        if File::create(dir.join(WINDOW))?.try_lock().is_err() {
             return Ok(None);
         }
-        let stop = dir.join(STOP);
         // Left over from a request that nobody took back.
         let _ = fs::remove_file(&stop);
         Ok(Some(Turn { stop, _lock: lock }))
@@ -183,8 +203,9 @@ mod tests {
         assert!(end(&dir, || panic!("nothing to wait for")).unwrap());
         assert!(!dir.exists());
 
-        let turn = Turn::take(&dir).unwrap().unwrap();
-        assert!(Turn::take(&dir).unwrap().is_none());
+        let take = || Turn::take(&dir, || panic!("nothing to wait for")).unwrap();
+        let turn = take().unwrap();
+        assert!(take().is_none());
         assert!(!turn.is_over());
         // It installs something and does not end in time.
         assert!(!end(&dir, || false).unwrap());
@@ -198,6 +219,21 @@ mod tests {
         assert!(ended.unwrap());
         assert!(!dir.join(STOP).exists());
         fs::write(dir.join(STOP), "").unwrap();
-        assert!(!Turn::take(&dir).unwrap().unwrap().is_over(), "an old one");
+        let old = take().unwrap();
+        assert!(!old.is_over(), "an old request");
+
+        // The window is closed before the old background has ended: the new one waits for it.
+        assert!(!end(&dir, || false).unwrap());
+        let mut old = Some(old);
+        let new = Turn::take(&dir, || drop(old.take())).unwrap().unwrap();
+        assert!(!new.is_over());
+        drop(new);
+
+        // Of two windows only the last one leaves room for a background.
+        let (one, two) = (window(&dir).unwrap(), window(&dir).unwrap());
+        drop(one);
+        assert!(take().is_none());
+        drop(two);
+        assert!(take().is_some());
     }
 }

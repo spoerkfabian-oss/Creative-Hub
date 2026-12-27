@@ -375,9 +375,12 @@ impl Store {
     /// another hub saved meanwhile (one in the background, or a second window) stays.
     pub fn change(&mut self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
         if !self.locked && !self.unsaved {
-            let text = std::fs::read_to_string(&self.file).unwrap_or_default();
-            if let Ok(saved) = Settings::parse(&text) {
-                self.settings = saved;
+            // Damaged: what this hub knows is better. Gone: it is written anew.
+            match std::fs::read(&self.file).map(|b| Settings::parse(&String::from_utf8_lossy(&b))) {
+                Ok(Ok(saved)) => self.settings = saved,
+                // The hub was updated while this one still runs.
+                Ok(Err(Unreadable::Newer)) => self.locked = true,
+                Ok(Err(Unreadable::Damaged)) | Err(_) => {}
             }
         }
         change(&mut self.settings);
@@ -482,9 +485,14 @@ mod tests {
         one.change(|s| s.tell(AppId::Musiton, 1)).unwrap();
         two.change(|s| s.tell(AppId::Ungine, 2)).unwrap();
         one.change(|s| s.tell(AppId::Ambiton, 3)).unwrap();
-        let all = Store::load(file).settings;
+        let all = Store::load(file.clone()).settings;
         let told = [AppId::Musiton, AppId::Ungine, AppId::Ambiton].map(|id| all.told(id));
         assert_eq!(told, [Some(1), Some(2), Some(3)]);
+        // A newer hub took over: its file stays as it is.
+        let newer = r#"{"version": 99}"#;
+        fs::write(&file, newer).unwrap();
+        assert!(one.change(|s| s.tell(AppId::Musiton, 9)).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), newer);
     }
 
     #[test]

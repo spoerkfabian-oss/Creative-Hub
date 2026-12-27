@@ -132,7 +132,7 @@ fn real_services() -> anyhow::Result<Services> {
 /// Runs without a window until the user quits or opens one. `program`: the hub's own file.
 fn run_in_background(program: PathBuf) -> anyhow::Result<()> {
     let dir = settings_folder().context("your home folder is unknown")?;
-    let Some(turn) = Turn::take(&dir)? else {
+    let Some(turn) = Turn::take(&dir, || std::thread::sleep(background::PAUSE))? else {
         return Ok(());
     };
     let app = HubApp::new(real_services()?, egui::Context::default());
@@ -195,10 +195,14 @@ fn run() -> anyhow::Result<()> {
     if args.background {
         return run_in_background(program);
     }
+    // Held while the window is open.
+    let mut window = None;
     let services = if args.demo {
         demo_services()?
     } else {
         if let Some(dir) = settings_folder() {
+            // Without it a background may run beside the window; that does no harm.
+            window = background::window(&dir).ok();
             let start = Instant::now();
             // If it still installs something, both go on: they do not undo each other's changes.
             let _ = background::end(&dir, || {
@@ -241,6 +245,7 @@ fn run() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!("the window could not be opened: {e}"))?;
+    drop(window);
     if !args.demo && after_rx.try_recv().is_ok_and(|wanted| wanted()) {
         std::process::Command::new(program)
             .arg(background::ARG)

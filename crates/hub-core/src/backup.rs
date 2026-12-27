@@ -209,6 +209,7 @@ const PLACES: [Place; 10] = [
             "settings.new",
             "background.lock",
             "background.stop",
+            "window.lock",
         ],
     },
 ];

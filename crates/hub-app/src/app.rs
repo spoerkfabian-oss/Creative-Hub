@@ -1697,6 +1697,25 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_app_does_not_come_back_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.cards[0].auto = true;
+        // Nothing is installed on this computer any more, although the card still says so.
+        let next = app.next_check().unwrap();
+        app.check_again(next);
+        let source = crate::view::tests::release(Some(43), None);
+        let id = AppId::Musiton;
+        while app.unanswered > 0 {
+            take_next(&mut app);
+        }
+        assert_eq!(app.cards[0].installed, Some(Installed::NotInstalled));
+        app.cards[0].latest = Some(Ok(source));
+        app.update_by_itself();
+        assert!(app.job.is_none() && !app.tried.contains_key(&id));
+    }
+
+    #[test]
     fn a_cancelled_update_does_not_start_by_itself() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
@@ -2176,6 +2195,8 @@ mod tests {
         let found = hub_core::backup::list(&folder);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].app, Some(AppId::Musiton));
+        let contents = hub_core::backup::contents(&found[0].file).unwrap();
+        assert_eq!(contents.apps, [AppId::Musiton]);
         // The next one lacks the song: the card says so.
         std::fs::remove_file(&found[0].file).unwrap();
         std::fs::remove_dir_all(root.join("Home/Music")).unwrap();

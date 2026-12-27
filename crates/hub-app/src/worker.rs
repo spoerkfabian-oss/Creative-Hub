@@ -102,11 +102,13 @@ pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: R
     });
 }
 
-/// Asks only for the newest releases, while the cards stay as they are.
-pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Computer, reply: Reply) {
+/// Checks every app again, while the cards stay as they are. Looks at the computer first: an app
+/// that was removed meanwhile must not come back as an automatic update.
+pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Arc<Computer>, reply: Reply) {
     for app in computer.checked() {
-        let (source, reply) = (source.clone(), reply.clone());
+        let (source, computer, reply) = (source.clone(), computer.clone(), reply.clone());
         std::thread::spawn(move || {
+            reply.send(Msg::Local(app.id, computer.detect(app)));
             reply.send(Msg::Latest(app.id, source.latest(app.repo)));
         });
     }
@@ -635,12 +637,17 @@ mod tests {
     }
 
     #[test]
-    fn a_release_check_leaves_the_local_status_alone() {
+    fn a_release_check_looks_at_the_computer_first() {
         let tmp = tempfile::tempdir().unwrap();
         let source = Arc::new(Recorder::default());
         let msgs = messages(|reply| check_releases(source, &computer(tmp.path()), reply));
-        assert_eq!(msgs.len(), catalog().len());
-        assert!(msgs.iter().all(|m| matches!(m, Msg::Latest(_, Ok(_)))));
+        assert_eq!(msgs.len(), 2 * catalog().len());
+        for app in catalog() {
+            let of =
+                |m: &&Msg| matches!(m, Msg::Local(id, _) | Msg::Latest(id, _) if *id == app.id);
+            let both: Vec<_> = msgs.iter().filter(of).collect();
+            assert!(matches!(both[..], [Msg::Local(..), Msg::Latest(..)]));
+        }
     }
 
     #[test]
