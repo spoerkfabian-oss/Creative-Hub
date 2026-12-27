@@ -1,6 +1,6 @@
 //! Drawing the app cards. Pure: returns what the user asked for, changes nothing.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::{Env, InstallKind, Installed};
@@ -25,7 +25,7 @@ pub const TOP_ROW: f32 = 34.0;
 const ICON_SIZE: f32 = 44.0;
 
 /// What the user asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Check all apps again.
     Refresh,
@@ -79,6 +79,22 @@ pub enum Action {
     SetPrefs(Prefs),
     /// Delete what is left of downloads.
     DeleteDownloads,
+    /// Choose the folder for backups.
+    ChooseBackupFolder,
+    /// Show the folder with the backups.
+    OpenBackupFolder,
+    /// Choose one more folder to back up.
+    AddBackupFolder,
+    /// Back up this folder no longer.
+    ForgetBackupFolder(PathBuf),
+    /// Back up everything now.
+    BackUp,
+    /// Show what is in this backup.
+    ShowBackup(PathBuf),
+    /// Show the list of backups again.
+    CloseBackup,
+    /// Bring back the part with this folder of the backup that is shown (`None` = all).
+    BringBack(Option<String>),
     /// Copy the state of the hub and all apps.
     CopyOverview,
 }
@@ -438,7 +454,11 @@ pub fn hub_has_news(own: &AppCard, build: u64, jobs: Jobs<'_>) -> bool {
     own.message.is_some()
         || waits_for_restart(own, build).is_some()
         || own.status() == Some(Status::UpdateAvailable)
-        || jobs.running.is_some_and(|job| job.id == own.info.id)
+        || jobs.running.is_some_and(|job| {
+            // Backups of everything are shown on their own page.
+            let backup = matches!(job.stage, Stage::Saving | Stage::Restoring);
+            job.id == own.info.id && !backup
+        })
 }
 
 /// The line about a newer build of the hub itself; `build`: the running one.
@@ -466,6 +486,11 @@ pub fn hub_update_ui(
             ));
         }
         match jobs.running {
+            // A backup of everything is shown on its own page.
+            Some(JobView {
+                stage: Stage::Saving | Stage::Restoring,
+                ..
+            }) => {}
             Some(job) if job.id == own.info.id => job_ui(ui, job, &mut actions),
             running if outdated => {
                 if !own.can_update(env) {
@@ -714,16 +739,19 @@ fn question_ui(
 }
 
 /// The progress of this card's install or update.
-fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
+pub fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
     match job.stage {
-        Stage::Downloading => {
+        Stage::Downloading | Stage::Saving => {
             let (done, total) = job.bytes;
             let part = if total == 0 {
                 0.0
             } else {
                 done as f32 / total as f32
             };
-            let text = format!("Downloading… {} MB", done / 1_000_000);
+            let text = match job.stage {
+                Stage::Saving => format!("Backing up… {:.0} %", part * 100.0),
+                _ => format!("Downloading… {} MB", done / 1_000_000),
+            };
             ui.add(
                 egui::ProgressBar::new(part)
                     .text(text)
@@ -746,6 +774,10 @@ fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
         Stage::Removing => {
             ui.spinner();
             ui.label("Removing… the system may ask for your permission");
+        }
+        Stage::Restoring => {
+            ui.spinner();
+            ui.label("Bringing back…");
         }
     }
 }
@@ -865,8 +897,6 @@ pub fn latest_text(latest: Option<&Result<Release, FetchError>>) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::PathBuf;
-
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
     use hub_core::catalog::{

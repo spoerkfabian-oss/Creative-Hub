@@ -121,6 +121,29 @@ impl CheckEvery {
     }
 }
 
+choice!(
+    /// How many backups of a kind stay.
+    Keep, Five {
+        /// Three.
+        Three = "3", "3";
+        /// Five.
+        Five = "5", "5";
+        /// Ten.
+        Ten = "10", "10";
+    }
+);
+
+impl Keep {
+    /// The number.
+    pub fn count(self) -> usize {
+        match self {
+            Keep::Three => 3,
+            Keep::Five => 5,
+            Keep::Ten => 10,
+        }
+    }
+}
+
 /// The user's choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
@@ -138,6 +161,10 @@ pub struct Prefs {
     pub messages: bool,
     /// Apps that are not installed are listed too.
     pub available: bool,
+    /// How many backups of a kind stay.
+    pub keep: Keep,
+    /// An app's settings and projects are backed up before it is updated.
+    pub save_first: bool,
 }
 
 impl Default for Prefs {
@@ -150,6 +177,8 @@ impl Default for Prefs {
             check: CheckEvery::default(),
             messages: true,
             available: true,
+            keep: Keep::default(),
+            save_first: false,
         }
     }
 }
@@ -171,6 +200,8 @@ impl Prefs {
             check: choice(file, "check").unwrap_or_default(),
             messages: yes("messages", default.messages),
             available: yes("available", default.available),
+            keep: choice(file, "keep_backups").unwrap_or_default(),
+            save_first: yes("backup_before_update", default.save_first),
         }
     }
 
@@ -185,6 +216,8 @@ impl Prefs {
             ("check", json!(self.check.key())),
             ("messages", json!(self.messages)),
             ("available", json!(self.available)),
+            ("keep_backups", json!(self.keep.key())),
+            ("backup_before_update", json!(self.save_first)),
         ] {
             file.insert(key.to_owned(), value);
         }
@@ -214,6 +247,7 @@ mod tests {
         all_different::<Accent>();
         all_different::<TextSize>();
         all_different::<CheckEvery>();
+        all_different::<Keep>();
     }
 
     #[test]
@@ -226,6 +260,8 @@ mod tests {
             check: CheckEvery::Start,
             messages: false,
             available: false,
+            keep: Keep::Ten,
+            save_first: true,
         };
         let mut file = Map::new();
         prefs.write(&mut file);

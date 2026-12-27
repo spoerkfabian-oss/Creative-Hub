@@ -2,6 +2,7 @@
 //! parsing, install detection, status comparison, the release source trait, and the building
 //! blocks of an update (checksum, unpacking, file exchange, installer commands).
 
+pub mod backup;
 pub mod catalog;
 pub mod command;
 pub mod install;

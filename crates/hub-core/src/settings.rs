@@ -27,6 +27,10 @@ pub struct Settings {
     /// Builds whose install the user stopped or that could not be installed.
     stopped: BTreeMap<&'static str, u64>,
     prefs: Prefs,
+    /// Where backups go.
+    backup_folder: Option<PathBuf>,
+    /// The user's own folders that are backed up too.
+    backup_extra: Vec<PathBuf>,
 }
 
 impl Settings {
@@ -113,6 +117,33 @@ impl Settings {
         self.prefs = prefs;
     }
 
+    /// Where backups go (`None` = not chosen yet).
+    pub fn backup_folder(&self) -> Option<&Path> {
+        self.backup_folder.as_deref()
+    }
+
+    /// Remembers where backups go.
+    pub fn set_backup_folder(&mut self, folder: PathBuf) {
+        self.backup_folder = Some(folder);
+    }
+
+    /// The user's own folders that are backed up too.
+    pub fn backup_extra(&self) -> &[PathBuf] {
+        &self.backup_extra
+    }
+
+    /// Backs up `folder` too.
+    pub fn add_backup_extra(&mut self, folder: PathBuf) {
+        if !self.backup_extra.contains(&folder) {
+            self.backup_extra.push(folder);
+        }
+    }
+
+    /// Backs up `folder` no longer.
+    pub fn remove_backup_extra(&mut self, folder: &Path) {
+        self.backup_extra.retain(|f| f != folder);
+    }
+
     /// Reads the file's text; entries that make no sense are left out.
     fn parse(text: &str) -> Result<Self, Unreadable> {
         let value: Value = serde_json::from_str(text).map_err(|_| Unreadable::Damaged)?;
@@ -123,8 +154,13 @@ impl Settings {
         }
         let mut settings = Settings {
             prefs: Prefs::parse(&value),
+            backup_folder: value["backup"]["folder"].as_str().map(PathBuf::from),
             ..Settings::default()
         };
+        let extra = value["backup"]["extra"].as_array();
+        for folder in extra.into_iter().flatten().filter_map(Value::as_str) {
+            settings.add_backup_extra(PathBuf::from(folder));
+        }
         for id in catalog().iter().map(|a| a.id) {
             let app = &value["apps"][id.key()];
             if let Some(folder) = app["folder"].as_str() {
@@ -189,6 +225,13 @@ impl Settings {
         file.insert("version".to_owned(), json!(VERSION));
         file.insert("apps".to_owned(), Value::Object(apps));
         self.prefs.write(&mut file);
+        let mut backup = serde_json::Map::new();
+        if let Some(folder) = self.backup_folder() {
+            backup.insert("folder".to_owned(), json!(folder.to_str()?));
+        }
+        let extra: Option<Vec<_>> = self.backup_extra.iter().map(|f| f.to_str()).collect();
+        backup.insert("extra".to_owned(), json!(extra?));
+        file.insert("backup".to_owned(), Value::Object(backup));
         Some(format!("{:#}\n", Value::Object(file)))
     }
 }
@@ -303,6 +346,11 @@ mod tests {
                     ..Prefs::default()
                 });
                 s.change_auto(AppId::Musiton);
+                s.set_backup_folder(PathBuf::from("/usb"));
+                s.add_backup_extra(PathBuf::from("/a"));
+                s.add_backup_extra(PathBuf::from("/a"));
+                s.add_backup_extra(PathBuf::from("/b"));
+                s.remove_backup_extra(Path::new("/b"));
                 s.stop(AppId::Musiton, 43);
             })
             .unwrap();
@@ -310,6 +358,8 @@ mod tests {
         assert_eq!(again.settings(), store.settings());
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
         assert!(!again.settings().prefs().messages);
+        assert_eq!(again.settings().backup_folder(), Some(Path::new("/usb")));
+        assert_eq!(again.settings().backup_extra(), [PathBuf::from("/a")]);
         assert!(again.settings().auto(AppId::Musiton));
         assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
         store

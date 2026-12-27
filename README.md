@@ -11,11 +11,13 @@ open the app's folder, "Locate…", "Older builds…" (go back if a new build ca
 "Remove…". Each card says whether the app is up to
 date or an update is available. An app installed somewhere else is found with "Locate…";
 before the hub first replaces files in a Windows folder chosen that way, it asks. While the window
-is open, the hub looks for new builds every hour and reports them on the desktop if you are
+is open, the hub looks for new builds every 6 hours (see "Settings") and reports them on the desktop if you are
 working in another window. A card with an update says what is new, also in builds you missed.
 If an app is still open, its update waits and starts when you close it, as long as the hub stays open.
 "Update automatically" in the "•••" menu installs new builds of that app without a click while the hub is open (Linux still asks for your password).
 "Report a problem…" puts together app, build, system and the last error output, ready to paste into a chat; the hub sends nothing itself.
+"Settings" holds the look (dark, light, like the system), six colours, the text size, how often to look for builds, desktop messages, and how much space the apps take.
+"Settings" > "Backup" saves the settings of all apps, the projects that Ungine, Musiton and Knowlify opened last, and folders you add yourself into one `.zip` file; "Show…" brings single things or everything back, without overwriting anything. Sounds and presets of Ambiton and Soundify are only in it if you add their folder. Not in it: Ungine's keys for signing games, and sounds that a song only links to.
 "Install several…" installs all the apps you tick, one after the other. "Remove…" removes an app again
 after a question; your own files stay (portable copies are deleted by hand). "Look" changes between dark and light, and between
 the hub's own window buttons and the system's title bar. Drag the top row to move the window, double-click it for full size.

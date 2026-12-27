@@ -1,11 +1,16 @@
 //! Drawing the settings page. Pure like `view`: returns what the user asked for.
 
+use std::path::{Path, PathBuf};
+
 use egui::{vec2, Align, Button, Layout, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
-use hub_core::catalog::{AppId, HUB};
+use hub_core::backup::{list, Backup, Item, Kind, Part, Plan};
+use hub_core::catalog::{app as app_info, AppId, HUB};
 use hub_core::prefs::{Accent, CheckEvery, Choice, Prefs};
 
+use crate::computer::Computer;
+use crate::job::Stage;
 use crate::look;
-use crate::view::{Action, AppCard};
+use crate::view::{job_ui, Action, AppCard, JobView};
 
 /// Width of the list of sections.
 const SECTIONS: f32 = 104.0;
@@ -23,6 +28,8 @@ pub enum Page {
     Updates,
     /// Colours, text and window buttons.
     Appearance,
+    /// Backing up and bringing back.
+    Backup,
     /// How much space things take.
     Storage,
     /// For problems.
@@ -30,10 +37,11 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 6] = [
         Page::General,
         Page::Updates,
         Page::Appearance,
+        Page::Backup,
         Page::Storage,
         Page::Advanced,
     ];
@@ -43,6 +51,7 @@ impl Page {
             Page::General => "General",
             Page::Updates => "Updates",
             Page::Appearance => "Appearance",
+            Page::Backup => "Backup",
             Page::Storage => "Storage",
             Page::Advanced => "Advanced",
         }
@@ -56,6 +65,75 @@ pub struct Space {
     pub apps: Vec<(AppId, u64)>,
     /// What is left of downloads, and what the apps wrote about problems.
     pub downloads: u64,
+}
+
+/// What there is to back up, and the backups made so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Backups {
+    /// Where backups go (`None` = not chosen yet).
+    pub folder: Option<PathBuf>,
+    /// The user's own folders that are backed up too.
+    pub extra: Vec<PathBuf>,
+    /// What the next backup would hold.
+    pub plan: Plan,
+    /// The backups in the folder, newest first.
+    pub found: Vec<Backup>,
+    /// The time when this was looked up, in seconds since 1970.
+    pub now: u64,
+}
+
+impl Backups {
+    /// Looks it up; touches the disk.
+    pub fn look(computer: &Computer) -> Self {
+        let (folder, extra) = {
+            let store = computer.store();
+            let settings = store.settings();
+            let folder = settings.backup_folder().map(Path::to_path_buf);
+            (folder, settings.backup_extra().to_vec())
+        };
+        Backups {
+            found: folder.as_deref().map(list).unwrap_or_default(),
+            plan: computer.backup_plan(None),
+            folder,
+            extra,
+            now: (computer.now)(),
+        }
+    }
+}
+
+/// The backup whose parts are shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenBackup {
+    /// Its file.
+    pub file: PathBuf,
+    /// Its parts, or why it cannot be read.
+    pub parts: Result<Vec<Part>, String>,
+}
+
+/// The name of an app or the word for the user's own folders.
+fn owner(app: Option<AppId>) -> &'static str {
+    app.and_then(app_info).map_or("Own folder", |a| a.name)
+}
+
+/// `part` in words.
+pub fn part_name(part: &Part) -> String {
+    match part.kind {
+        Kind::Settings(key) => format!("{} {key}", owner(part.app)),
+        Kind::Project => part.name.clone(),
+    }
+}
+
+/// How long ago `then` was, seen from `now`; both in seconds.
+fn ago(now: u64, then: u64) -> String {
+    let past = now.saturating_sub(then);
+    let (count, unit) = match past {
+        0..60 => return "Just now".to_owned(),
+        60..3_600 => (past / 60, "minute"),
+        3_600..86_400 => (past / 3_600, "hour"),
+        _ => (past / 86_400, "day"),
+    };
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{s} ago")
 }
 
 /// What the settings page shows.
@@ -73,6 +151,12 @@ pub struct Shown<'a> {
     pub space: Option<&'a Space>,
     /// Something is being installed or removed.
     pub busy: bool,
+    /// The running job.
+    pub job: Option<JobView>,
+    /// The backups (`None` = still being looked up).
+    pub backups: Option<&'a Backups>,
+    /// The backup whose parts are shown.
+    pub open: Option<&'a OpenBackup>,
 }
 
 /// `bytes` for people.
@@ -81,7 +165,8 @@ pub fn size_text(bytes: u64) -> String {
     match mb {
         _ if mb >= 1000.0 => format!("{:.1} GB", mb / 1000.0),
         _ if mb >= 10.0 => format!("{mb:.0} MB"),
-        _ => format!("{mb:.1} MB"),
+        _ if mb >= 0.1 => format!("{mb:.1} MB"),
+        _ => format!("{} KB", bytes.div_ceil(1000)),
     }
 }
 
@@ -111,6 +196,7 @@ pub fn settings_ui(ui: &mut Ui, shown: Shown<'_>) -> Vec<Action> {
                         Page::General => general_ui(ui, shown, &mut actions),
                         Page::Updates => updates_ui(ui, shown, &mut actions),
                         Page::Appearance => appearance_ui(ui, shown, &mut actions),
+                        Page::Backup => backup_ui(ui, shown, &mut actions),
                         Page::Storage => storage_ui(ui, shown, &mut actions),
                         Page::Advanced => advanced_ui(ui, shown, &mut actions),
                     }
@@ -228,9 +314,7 @@ fn updates_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             ..prefs
         }));
     }
-    ui.add_space(8.0);
-    ui.weak("Update without a click:");
-    ui.add_space(4.0);
+    heading(ui, "Update without a click:");
     let mut none = true;
     for card in shown.cards.iter().filter(|c| c.auto || c.can_go_back()) {
         none = false;
@@ -293,6 +377,150 @@ fn color_ui(ui: &mut Ui, accent: Accent, chosen: bool) -> bool {
     response.on_hover_text(name).clicked()
 }
 
+fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
+    let Some(backups) = shown.backups else {
+        ui.weak("Looking…");
+        return;
+    };
+    let job = shown
+        .job
+        .filter(|job| job.id == HUB.id && matches!(job.stage, Stage::Saving | Stage::Restoring));
+    if let Some(job) = job {
+        look::area(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                job_ui(ui, job, actions);
+                ui.add_space(ui.available_width());
+            });
+        });
+        ui.add_space(8.0);
+    }
+    if let Some(open) = shown.open {
+        parts_ui(ui, open, shown.busy, actions);
+        return;
+    }
+    let prefs = shown.prefs;
+    let ready = backups.folder.is_some();
+    let text = "Settings of all apps, the projects they opened last, and your own folders. \
+                Not the apps themselves.";
+    row(ui, "Back up everything", text, |ui| {
+        let enabled = ready && !shown.busy && !backups.plan.items.is_empty();
+        if look::main_button(ui, enabled, "Back up now").clicked() {
+            actions.push(Action::BackUp);
+        }
+    });
+    let text = match &backups.folder {
+        Some(folder) => folder.display().to_string(),
+        None => "Choose one first, best on another drive".to_owned(),
+    };
+    row(ui, "Folder for backups", &text, |ui| {
+        let choose = Button::new("Choose…");
+        if ui.add_enabled(!shown.busy, choose).clicked() {
+            actions.push(Action::ChooseBackupFolder);
+        }
+        if ready && ui.button("Open").clicked() {
+            actions.push(Action::OpenBackupFolder);
+        }
+    });
+    let text = "Only that app, into the same folder";
+    if switch_row(
+        ui,
+        "Back up an app before its update",
+        text,
+        prefs.save_first,
+    ) {
+        actions.push(Action::SetPrefs(Prefs {
+            save_first: !prefs.save_first,
+            ..prefs
+        }));
+    }
+    row(ui, "Backups to keep", "Older ones are deleted", |ui| {
+        if let Some(keep) = segments(ui, prefs.keep) {
+            actions.push(Action::SetPrefs(Prefs { keep, ..prefs }));
+        }
+    });
+    heading(ui, "Backups:");
+    if backups.found.is_empty() {
+        ui.weak("None yet");
+    }
+    for backup in &backups.found {
+        let what = backup.app.map_or("Everything", |app| owner(Some(app)));
+        let text = format!("{what}, {}", size_text(backup.size));
+        if button_row(ui, &ago(backups.now, backup.created), &text, true, "Show…") {
+            actions.push(Action::ShowBackup(backup.file.clone()));
+        }
+    }
+    heading(ui, "What goes into the next one:");
+    for item in &backups.plan.items {
+        let Kind::Project = item.kind else {
+            continue;
+        };
+        let path = item.root.display().to_string();
+        let own = item.app.is_none();
+        let title = format!("{}: {}", owner(item.app), item.name);
+        row(ui, &title, &path, |ui| {
+            if own && ui.button("Leave out").clicked() {
+                actions.push(Action::ForgetBackupFolder(item.root.clone()));
+            }
+        });
+    }
+    // Own folders that are gone, or lie in another one, are not in the plan.
+    for folder in &backups.extra {
+        let planned = |i: &Item| i.app.is_none() && i.root == *folder;
+        if !backups.plan.items.iter().any(planned) {
+            let path = folder.display().to_string();
+            let text = if backups.plan.missing.contains(&path) {
+                "Cannot be backed up: it is gone, or it is your whole home folder"
+            } else {
+                "Already in another folder of this list"
+            };
+            if button_row(ui, &path, text, true, "Leave out") {
+                actions.push(Action::ForgetBackupFolder(folder.clone()));
+            }
+        }
+    }
+    let text = "For sounds, presets and anything else that no app remembers";
+    if button_row(ui, "Your own folders", text, true, "Add…") {
+        actions.push(Action::AddBackupFolder);
+    }
+}
+
+/// A small heading between rows.
+fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(8.0);
+    ui.weak(text);
+    ui.add_space(4.0);
+}
+
+/// What is in a backup, to bring it back.
+fn parts_ui(ui: &mut Ui, open: &OpenBackup, busy: bool, actions: &mut Vec<Action>) {
+    let name = open.file.file_name().unwrap_or_default().to_string_lossy();
+    if button_row(ui, "Backup", &name, true, "All backups") {
+        actions.push(Action::CloseBackup);
+    }
+    let parts = match &open.parts {
+        Ok(parts) => parts,
+        Err(e) => {
+            ui.label(e);
+            return;
+        }
+    };
+    let text = "Nothing is overwritten: projects that are still there get a copy beside them, \
+                replaced settings are kept in a folder \"before restore\".";
+    if button_row(ui, "Bring everything back", text, !busy, "Bring all back") {
+        actions.push(Action::BringBack(None));
+    }
+    heading(ui, "In this backup:");
+    for part in parts {
+        let text = match part.kind {
+            Kind::Settings(_) => "",
+            Kind::Project => owner(part.app),
+        };
+        if button_row(ui, &part_name(part), text, !busy, "Bring back") {
+            actions.push(Action::BringBack(Some(part.folder.clone())));
+        }
+    }
+}
+
 fn storage_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let Some(space) = shown.space else {
         ui.weak("Counting…");
@@ -306,9 +534,7 @@ fn storage_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         }
         ui.label(size_text(space.downloads));
     });
-    ui.add_space(8.0);
-    ui.weak("The apps, without your own files:");
-    ui.add_space(4.0);
+    heading(ui, "The apps, without your own files:");
     for card in shown.cards {
         let size = space.apps.iter().find(|(id, _)| *id == card.info.id);
         if let Some((_, size)) = size {
@@ -342,6 +568,16 @@ mod tests {
 
     /// Opens `page` and clicks `clicks` one after the other.
     fn run(page: Page, clicks: &[&str]) -> Vec<Action> {
+        run_with(page, Backups::default(), None, clicks)
+    }
+
+    /// The same with these backups.
+    fn run_with(
+        page: Page,
+        backups: Backups,
+        open: Option<OpenBackup>,
+        clicks: &[&str],
+    ) -> Vec<Action> {
         let mut card = AppCard::checking(&APP);
         card.installed = Some(portable(Some(41)));
         let cards = vec![card];
@@ -358,6 +594,9 @@ mod tests {
                     build: Some(12),
                     space: Some(&space),
                     busy: false,
+                    job: None,
+                    backups: Some(&backups),
+                    open: open.as_ref(),
                 };
                 actions.extend(settings_ui(ui, shown));
             },
@@ -450,9 +689,79 @@ mod tests {
     }
 
     #[test]
+    fn backups_are_made_shown_and_brought_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        let env = crate::demo::prepare(&root).unwrap();
+        let folder = root.join("Backups");
+        let samples = root.join("Home").join("Samples");
+        let gone = root.join("gone");
+        let work = Some(root.join("work"));
+        let computer = Computer::new(env, work, root.join("settings.json"))
+            .with_user(crate::demo::user_dirs(&root), || 1_000_000_000);
+        let none = Backups::look(&computer);
+        // Without a folder "Back up now" does nothing.
+        assert!(run_with(Page::Backup, none.clone(), None, &["Back up now"]).is_empty());
+        let choose = run_with(Page::Backup, none, None, &["Choose…"]);
+        assert_eq!(choose, [Action::ChooseBackupFolder]);
+        let change = computer.store().change(|s| {
+            s.set_backup_folder(folder.clone());
+            s.add_backup_extra(samples.clone());
+            s.add_backup_extra(gone.clone());
+        });
+        change.unwrap();
+        let made = computer
+            .back_up(None, &crate::job::Progress::default())
+            .unwrap();
+        assert_eq!(made.left_out, [gone.display().to_string()]);
+
+        let look = || Backups::look(&computer);
+        for (click, action) in [
+            ("Back up now", Action::BackUp),
+            ("Open", Action::OpenBackupFolder),
+            ("Show…", Action::ShowBackup(made.file.clone())),
+            ("Add…", Action::AddBackupFolder),
+            // The last such button belongs to the folder that is gone.
+            ("Leave out", Action::ForgetBackupFolder(gone.clone())),
+        ] {
+            assert_eq!(run_with(Page::Backup, look(), None, &[click]), [action]);
+        }
+        let open = |parts| OpenBackup {
+            file: made.file.clone(),
+            parts,
+        };
+        let parts = hub_core::backup::contents(&made.file).unwrap();
+        let last = parts.last().unwrap().folder.clone();
+        for (click, action) in [
+            ("Bring all back", Action::BringBack(None)),
+            ("Bring back", Action::BringBack(Some(last))),
+            ("All backups", Action::CloseBackup),
+        ] {
+            let open = Some(open(Ok(parts.clone())));
+            assert_eq!(run_with(Page::Backup, look(), open, &[click]), [action]);
+        }
+        let damaged = Some(open(Err("damaged".to_owned())));
+        assert!(run_with(Page::Backup, look(), damaged, &["damaged"]).is_empty());
+    }
+
+    #[test]
+    fn times_are_readable() {
+        for (past, text) in [
+            (3, "Just now"),
+            (60, "1 minute ago"),
+            (7_200, "2 hours ago"),
+            (86_400 * 40, "40 days ago"),
+        ] {
+            assert_eq!(ago(1_000_000_000, 1_000_000_000 - past), text);
+        }
+        assert_eq!(ago(5, 9), "Just now", "the clock was set back");
+    }
+
+    #[test]
     fn sizes_are_readable() {
         for (bytes, text) in [
-            (0, "0.0 MB"),
+            (0, "0 KB"),
+            (1_200, "2 KB"),
             (1_500_000, "1.5 MB"),
             (250_000_000, "250 MB"),
             (3_210_000_000, "3.2 GB"),

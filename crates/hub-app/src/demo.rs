@@ -5,13 +5,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use hub_core::backup::UserDirs;
 use hub_core::catalog::{catalog, AppInfo, DirTemplate, Platform, HUB};
 use hub_core::install::{candidate_dirs, Env, Installed, PackageSystem};
 use hub_core::package::PackageError;
 use hub_core::release::Release;
+use serde_json::json;
 
 use crate::computer::{Computer, OwnCopy};
 use crate::job::{Installer, JobError, Progress};
+use crate::worker::Wanted;
 
 /// Steps of a made-up download.
 const STEPS: u64 = 40;
@@ -100,6 +103,55 @@ pub fn chosen_folder(root: &Path, app: &AppInfo) -> PathBuf {
     chosen.join(app.name)
 }
 
+/// The folder that is chosen in the demo, for apps and backups alike: always one of its own.
+pub fn picked_folder(root: &Path, wanted: Wanted) -> PathBuf {
+    match wanted {
+        Wanted::App(app) => chosen_folder(root, app),
+        Wanted::Backups => root.join("Backups"),
+        Wanted::Extra => root.join("Home").join("Samples"),
+    }
+}
+
+/// The made-up user's folders.
+pub fn user_dirs(root: &Path) -> UserDirs {
+    let home = root.join("Home");
+    let app_data = home.join("AppData").join("Roaming");
+    UserDirs {
+        platform: Platform::Windows,
+        home: Some(home),
+        config: Some(app_data.clone()),
+        data: Some(app_data),
+    }
+}
+
+/// Makes up a few settings and projects to back up.
+fn user_files(root: &Path) -> io::Result<()> {
+    let home = root.join("Home");
+    let song = home
+        .join("Music")
+        .join("First song")
+        .join("First song.musiton");
+    let game = home.join("Games").join("Maze").join("Maze.ungineproj");
+    let data = home.join("AppData").join("Roaming");
+    for (file, text) in [
+        (song.clone(), "a song".to_owned()),
+        (game.clone(), "a game".to_owned()),
+        (home.join("Samples").join("kick.wav"), "a sound".to_owned()),
+        (
+            data.join("Musiton").join("config").join("settings.json"),
+            json!({ "recent_projects": [song] }).to_string(),
+        ),
+        (
+            data.join("Ungine").join("recent_projects.json"),
+            json!({ "projects": [{ "file": game }] }).to_string(),
+        ),
+    ] {
+        std::fs::create_dir_all(file.parent().unwrap_or(root))?;
+        std::fs::write(file, text)?;
+    }
+    Ok(())
+}
+
 /// The made-up old copy of the hub itself.
 pub fn own_copy(root: &Path) -> OwnCopy {
     let dir = root.join("LocalAppData").join(HUB.name);
@@ -140,6 +192,7 @@ pub fn prepare(root: &Path) -> io::Result<Env> {
         }
     }
     install(&local_app_data.join(HUB.name), HUB.exe_windows)?;
+    user_files(root)?;
     for app in catalog() {
         let chosen = chosen_folder(root, app);
         install(&chosen, app.exe_windows)?;
@@ -191,6 +244,8 @@ mod tests {
         assert!(demo
             .join("ProgramFiles/Ungine/bin/UngineEditor.exe")
             .is_file());
+        let plan = hub_core::backup::plan(&user_dirs(&demo), None, &[]);
+        assert_eq!((plan.items.len(), plan.missing.len()), (4, 0));
         // Running it twice starts from a clean tree.
         assert_eq!(prepare(&demo).unwrap(), env);
     }

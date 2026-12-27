@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 hub-core.workspace = true
 anyhow.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 egui.workspace = true
 eframe.workspace = true

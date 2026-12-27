@@ -14,16 +14,17 @@ use hub_core::source::{FetchError, ReleaseSource};
 use crate::computer::Computer;
 use crate::job::{Installer, JobError, Progress, Stage};
 use crate::look;
-use crate::settings_view::{settings_ui, Page, Shown, Space};
+use crate::settings_view::{settings_ui, Backups, OpenBackup, Page, Shown, Space};
 use crate::view::{
     header_ui, hub_has_news, hub_ui, hub_update_ui, latest_text, Action, AppCard, JobView, Jobs,
     Question,
 };
 use crate::window_bar;
 use crate::worker::{
-    check_releases, count_space, install, list_builds, locate, look_closed, refresh, remove,
+    back_up, bring_back, check_releases, choose_backup_folder, count_space, forget_backup_folder,
+    install, list_builds, locate, look_closed, look_for_backups, open_backup, refresh, remove,
     save_auto, save_prefs, start, tell, update_hub, write_overview, write_report, Decision,
-    FolderPicker, Msg, Reply,
+    FolderPicker, Msg, Reply, Wanted,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -99,6 +100,10 @@ pub struct HubApp {
     page: Option<Page>,
     /// How much space things take, once it is counted.
     space: Option<Space>,
+    /// The backups, once they are looked up.
+    backups: Option<Backups>,
+    /// The backup whose parts are shown.
+    open: Option<OpenBackup>,
     screenshot: Option<Screenshot>,
 }
 
@@ -202,6 +207,8 @@ impl HubApp {
             prefs: Arc::new(Mutex::new(prefs)),
             page: None,
             space: None,
+            backups: None,
+            open: None,
             screenshot: None,
         }
     }
@@ -240,6 +247,23 @@ impl HubApp {
                     self.notice = Some(COPIED.to_owned());
                     continue;
                 }
+                Msg::Backups(backups) => {
+                    self.backups = Some(backups);
+                    continue;
+                }
+                Msg::Parts(file, parts) => {
+                    self.open = Some(OpenBackup { file, parts });
+                    continue;
+                }
+                Msg::BackupDone(text) => {
+                    self.job = None;
+                    self.notice = Some(text);
+                    continue;
+                }
+                Msg::Notice(text) => {
+                    self.notice = Some(text);
+                    continue;
+                }
                 msg => msg,
             };
             let id = match &msg {
@@ -250,7 +274,7 @@ impl HubApp {
                 | Msg::Closed(id, _)
                 | Msg::Report(id, _)
                 | Msg::Problem(id, _) => *id,
-                Msg::HubUpdated | Msg::Space(_) | Msg::Overview(_) => AppId::Hub,
+                _ => AppId::Hub,
             };
             let skipped = match &msg {
                 Msg::JobDone(..) => self.services.computer.store().settings().skipped(id),
@@ -317,7 +341,7 @@ impl HubApp {
                     self.reply.ctx.send_viewport_cmd(close);
                 }
                 Msg::Problem(_, text) => card.message = Some(text),
-                Msg::Space(_) | Msg::Overview(_) => {}
+                _ => {}
             }
         }
     }
@@ -517,6 +541,10 @@ impl HubApp {
                     self.space = None;
                     count_space(self.services.computer.clone(), false, self.reply.clone());
                 }
+                if page == Page::Backup && self.page != Some(page) {
+                    self.open = None;
+                    look_for_backups(self.services.computer.clone(), self.reply.clone());
+                }
                 self.page = Some(page);
             }
             Action::CloseSettings => self.page = None,
@@ -526,6 +554,27 @@ impl HubApp {
                 self.space = None;
                 count_space(self.services.computer.clone(), true, self.reply.clone());
             }
+            Action::ChooseBackupFolder => self.choose_backup_folder(Wanted::Backups),
+            Action::AddBackupFolder => self.choose_backup_folder(Wanted::Extra),
+            Action::ForgetBackupFolder(folder) => {
+                let computer = self.services.computer.clone();
+                forget_backup_folder(computer, folder, self.reply.clone());
+            }
+            Action::OpenBackupFolder => {
+                if let Some(folder) = self.backups.as_ref().and_then(|b| b.folder.clone()) {
+                    self.open(folder);
+                }
+            }
+            Action::BackUp => {
+                if let Some(progress) = self.start_backup(Progress::default()) {
+                    progress.set_saving(true);
+                    let computer = self.services.computer.clone();
+                    back_up(computer, progress, self.reply.clone());
+                }
+            }
+            Action::ShowBackup(file) => open_backup(file, self.reply.clone()),
+            Action::CloseBackup => self.open = None,
+            Action::BringBack(folder) => self.bring_back(folder.as_deref()),
             Action::CopyOverview => {
                 let apps = self.cards.iter().map(|card| {
                     let newest = latest_text(card.latest.as_ref());
@@ -536,6 +585,47 @@ impl HubApp {
                 let installer = self.services.installer.clone();
                 write_overview(installer, hub, apps.collect(), self.reply.clone());
             }
+        }
+    }
+
+    /// Makes `progress` the running job if nothing else runs. The job counts as the hub's own.
+    fn start_backup(&mut self, progress: Progress) -> Option<Arc<Progress>> {
+        if self.job.is_some() || self.batch.is_some() {
+            return None;
+        }
+        self.notice = None;
+        let progress = Arc::new(progress);
+        self.job = Some((AppId::Hub, progress.clone()));
+        Some(progress)
+    }
+
+    /// Lets the user choose a folder for backups or one more to back up.
+    fn choose_backup_folder(&mut self, wanted: Wanted) {
+        let services = self.services.clone();
+        choose_backup_folder(
+            services.pick_folder,
+            services.computer,
+            wanted,
+            self.reply.clone(),
+        );
+    }
+
+    /// Brings back the part of the shown backup with this `folder`, or all parts.
+    fn bring_back(&mut self, folder: Option<&str>) {
+        let Some(OpenBackup {
+            file,
+            parts: Ok(parts),
+        }) = self.open.clone()
+        else {
+            return;
+        };
+        let wanted = parts.into_iter();
+        let wanted = wanted.filter(|p| folder.is_none_or(|f| p.folder == f));
+        let wanted: Vec<_> = wanted.collect();
+        if let Some(progress) = self.start_backup(Progress::restoring()) {
+            let (services, reply) = (self.services.clone(), self.reply.clone());
+            let (installer, computer) = (services.installer, services.computer);
+            bring_back(installer, computer, file, wanted, progress, reply);
         }
     }
 
@@ -888,7 +978,7 @@ impl HubApp {
         }
         if let Some((_, progress)) = &self.job {
             progress.cancel();
-            if progress.stage() != Stage::Downloading {
+            if !matches!(progress.stage(), Stage::Downloading | Stage::Saving) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.notice = Some(NOT_NOW.to_owned());
             }
@@ -999,6 +1089,9 @@ impl eframe::App for HubApp {
                             build: computer.hub.as_ref().map(|h| h.build),
                             space: self.space.as_ref(),
                             busy: jobs.running.is_some(),
+                            job: jobs.running,
+                            backups: self.backups.as_ref(),
+                            open: self.open.as_ref(),
                         },
                     ),
                     None => hub_ui(ui, &self.cards, &computer.env, jobs, prefs.available),
@@ -1271,7 +1364,7 @@ mod tests {
         let id = AppId::Musiton;
         let remove = [Action::Remove(id), Action::ConfirmRemove(id)];
         // A portable copy is not removed at all.
-        remove.iter().for_each(|action| app.execute(*action));
+        remove.iter().for_each(|action| app.execute(action.clone()));
         assert!(app.job.is_none());
         app.cards[0].asking = None;
         app.cards[0].installed = Some(Installed::Installed {
@@ -1281,7 +1374,7 @@ mod tests {
         });
         app.execute(Action::ConfirmRemove(id));
         assert!(app.job.is_none(), "nobody asked");
-        remove.iter().for_each(|action| app.execute(*action));
+        remove.iter().for_each(|action| app.execute(action.clone()));
         assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Removing));
         // The window stays open, and nothing else starts.
         let commands = minimized_round(&mut app, true);
@@ -1616,6 +1709,83 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some(COPIED));
         app.execute(Action::CloseSettings);
         assert!(app.page.is_none());
+    }
+
+    #[test]
+    fn everything_is_backed_up_and_brought_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let root = tmp.path().join("demo");
+        let demo = crate::demo::prepare(&root).unwrap();
+        let work = Some(root.join("work"));
+        let computer = Computer::new(demo, work, root.join("settings.json"))
+            .with_user(crate::demo::user_dirs(&root), || 1_000_000_000);
+        app.services.computer = Arc::new(computer);
+        let picked = root.clone();
+        let pick = move |wanted| Some(crate::demo::picked_folder(&picked, wanted));
+        app.services.pick_folder = Arc::new(pick);
+        app.execute(Action::OpenSettings(Page::Backup));
+        take_next(&mut app);
+        for action in [Action::ChooseBackupFolder, Action::AddBackupFolder] {
+            app.execute(action);
+            take_next(&mut app);
+        }
+        let backups = app.backups.clone().unwrap();
+        assert!(backups.folder.is_some() && backups.extra.len() == 1);
+
+        app.execute(Action::BackUp);
+        assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Saving));
+        app.execute(Action::Update(AppId::Musiton));
+        assert_eq!(app.job_view().map(|j| j.id), Some(AppId::Hub), "alone");
+        finish(&mut app);
+        assert!(app.notice.as_ref().unwrap().starts_with("Backed up: "));
+        let file = app.backups.as_ref().unwrap().found[0].file.clone();
+
+        let song = root.join("Home/Music/First song/First song.musiton");
+        std::fs::remove_file(&song).unwrap();
+        app.execute(Action::ShowBackup(file));
+        take_next(&mut app);
+        app.execute(Action::BringBack(None));
+        assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Restoring));
+        finish(&mut app);
+        assert!(song.is_file());
+        let notice = app.notice.clone().unwrap();
+        assert!(!notice.contains("Not brought back"), "{notice}");
+        app.execute(Action::CloseBackup);
+        assert!(app.open.is_none());
+    }
+
+    #[test]
+    fn an_app_is_backed_up_before_its_update() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let root = tmp.path().join("demo");
+        let demo = crate::demo::prepare(&root).unwrap();
+        let work = Some(root.join("work"));
+        let computer = Computer::new(demo, work, root.join("settings.json"))
+            .with_user(crate::demo::user_dirs(&root), || 1_000_000_000);
+        let folder = root.join("Backups");
+        let change = computer.store().change(|s| {
+            s.set_backup_folder(folder.clone());
+            s.set_prefs(Prefs {
+                save_first: true,
+                ..Prefs::default()
+            });
+        });
+        change.unwrap();
+        app.services.computer = Arc::new(computer);
+        app.services.installer = Arc::new(Works);
+        app.execute(Action::Update(AppId::Musiton));
+        finish(&mut app);
+        assert_eq!(app.cards[0].message, None);
+        let found = hub_core::backup::list(&folder);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].app, Some(AppId::Musiton));
+        // The folder cannot be written to: a backup with this name is there already.
+        app.execute(Action::Update(AppId::Musiton));
+        finish(&mut app);
+        let message = app.cards[0].message.clone().unwrap();
+        assert!(message.starts_with("Nothing was updated"), "{message}");
     }
 
     #[test]
