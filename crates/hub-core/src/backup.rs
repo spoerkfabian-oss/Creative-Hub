@@ -128,7 +128,7 @@ struct Place {
 
 /// Where the apps keep their settings (read in their source code). Left out: whatever can be
 /// downloaded or computed again, and Ungine's secret keys for signing games.
-const PLACES: [Place; 10] = [
+const PLACES: [Place; 11] = [
     Place {
         app: AppId::Ungine,
         key: "settings",
@@ -165,6 +165,15 @@ const PLACES: [Place; 10] = [
         key: "autosave",
         windows: "Musiton/data/autosave",
         linux: "musiton/autosave",
+        data: true,
+        skip: &[],
+    },
+    // What other apps sent with "Send to Musiton".
+    Place {
+        app: AppId::Musiton,
+        key: "received",
+        windows: "Musiton/data/Received",
+        linux: "musiton/Received",
         data: true,
         skip: &[],
     },
@@ -1217,6 +1226,10 @@ mod tests {
             home.join(".config/musiton/settings.json"),
             &recent.to_string(),
         );
+        write(
+            dirs.data.as_ref().unwrap().join("musiton/Received/hit.wav"),
+            "hit",
+        );
         let vault = home.join("Notes");
         write(vault.join("a.md"), "note");
         fs::create_dir_all(vault.join("empty")).unwrap();
@@ -1255,6 +1268,7 @@ mod tests {
             [
                 (Some(AppId::Ungine), "settings"),
                 (Some(AppId::Musiton), "settings"),
+                (Some(AppId::Musiton), "received"),
                 (Some(AppId::Knowlify), "settings"),
                 (Some(AppId::Ungine), "Game"),
                 (Some(AppId::Musiton), "Documents"),
@@ -1302,6 +1316,7 @@ mod tests {
                 "projects/ungine/Game/Saved/",
                 "projects/ungine/Game/Saved/layout",
                 "settings/knowlify/settings/last-vault.txt",
+                "settings/musiton/received/hit.wav",
                 "settings/musiton/settings/settings.json",
                 "settings/ungine/settings/recent_projects.json",
             ]
@@ -1346,13 +1361,14 @@ mod tests {
         // The folder is there already, but without the song.
         write(new.join("Documents/other.pdf"), "stays");
         let parts = contents(&made.file).unwrap().parts;
-        assert_eq!(parts.len(), 6);
+        assert_eq!(parts.len(), 7);
         for part in &parts {
             restore(&made.file, part, &dirs, NOW, &all).unwrap();
         }
         let read = |path: &str| fs::read_to_string(new.join(path)).unwrap();
         assert_eq!(read("Documents/song.musiton"), "song");
         assert_eq!(read("Documents/audio/take.wav"), "take");
+        assert_eq!(read(".local/share/musiton/Received/hit.wav"), "hit");
         assert_eq!(read("Documents/other.pdf"), "stays");
         assert_eq!(
             read("Documents/Ungine Projects/Game/Content/level.scene"),

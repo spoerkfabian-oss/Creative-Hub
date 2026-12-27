@@ -101,3 +101,4 @@
 - 2026-12-27: Measuring was reviewed; fixed: a Timesaver that does not end gives a clear message instead of trying the update again every few seconds, and nothing starts measuring while another hub installs. Tried on Linux with the hub and Timesaver's unreleased branch: start, measuring a demo program, going on after the hub closed, ending. Not tried: Windows, updating Timesaver while it measures.
 - 2026-12-27: Timesaver `build-22` is out and is the first with `--collect`, so `measure::SINCE` is right; tried on Linux with the published file.
 - 2026-12-27: Soundify measured the cost of recording: 43.1 % audio load without, 43.8 % with (demanding sound, Linux, into a file), within the noise. The switch stays off at first until the owner decides otherwise.
+- 2026-12-27: "Send to Musiton": Musiton and Soundify have built their parts, neither is published yet. Backups include Musiton's folder for received sounds (`received`).

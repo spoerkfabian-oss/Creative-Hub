@@ -191,6 +191,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Not brought back: {}", "Nicht zurückgeholt: {}"),
     ("{} settings", "{}: Einstellungen"),
     ("{} presets", "{}: Presets"),
+    ("{} received", "{}: Empfangene Klänge"),
     ("{} autosave", "{}: automatisch Gespeichertes"),
     ("{} (please close {} first)", "{} (bitte schließe zuerst {})"),
     ("Backup", "Sicherung"),
