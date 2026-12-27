@@ -94,3 +94,4 @@
 - 2026-12-27: Tiles (`Layout`), list stays the default. A tile has a fixed height; what is new and hints are shown under the mouse, and a card with a question or a problem takes the whole width as in the list.
 - 2026-12-27: The owner did not want the other apps' sessions asked about "Send to Musiton" now; that idea waits.
 - 2026-12-27: German as a choice (agreed as "later"). The table was checked by letting all tests report texts without a translation; only names, paths and numbers were left. The system's own error texts come in the system's language.
+- 2026-12-27: One look for the suite needs no file of its own: the hub's settings file already holds what is needed, and a test keeps the names. Proposed in Knowledge, not agreed with any app yet, so the hub shows no switch for it.

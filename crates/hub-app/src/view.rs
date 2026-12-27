@@ -36,7 +36,7 @@ fn wide(language: Language) -> (f32, f32) {
 const ICON_SIZE: f32 = 44.0;
 
 /// Smallest width of a tile, its height, and the space between tiles.
-const TILE: egui::Vec2 = egui::vec2(214.0, 164.0);
+const TILE: egui::Vec2 = egui::vec2(214.0, 184.0);
 const TILE_GAP: f32 = 6.0;
 
 /// What the user asked for.
@@ -1340,6 +1340,37 @@ pub(crate) mod tests {
         harness.get_all_by_label("Update").next().unwrap().click();
         harness.run_steps(3);
         assert_eq!(*harness.state(), [Action::Update(AppId::Musiton)]);
+    }
+
+    #[test]
+    fn a_job_does_not_move_the_tiles_below() {
+        let below = |stage: Option<Stage>| {
+            let env = env();
+            let mut other = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+            other.info = &HUB;
+            let app = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+            let cards = [app, other];
+            let prefs = Prefs {
+                layout: Layout::Tiles,
+                ..Prefs::default()
+            };
+            let jobs = Jobs {
+                running: stage.and_then(|stage| job(AppId::Musiton, stage)),
+                ..Jobs::default()
+            };
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(300.0, 600.0))
+                .build_ui(move |ui| {
+                    hub_ui(ui, &cards, &env, jobs, prefs);
+                });
+            crate::look::apply(&harness.ctx, &Prefs::default());
+            harness.run_steps(3);
+            harness.get_by_label(HUB.name).rect().top()
+        };
+        let free = below(None);
+        for stage in [Stage::Downloading, Stage::Installing, Stage::Removing] {
+            assert_eq!(below(Some(stage)), free, "{stage:?}");
+        }
     }
 
     #[test]

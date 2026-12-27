@@ -135,5 +135,9 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     text stays English. Names and paths go through `plain_row`, not `row`. A new visible text needs
     a line in the table, a new chapter of the guide a German one. Reports for Claude and what the
     apps' releases say stay English.
-28. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+28. One look for the suite: other apps may read `look`, `text` and `language` from the hub's
+    settings file (never write it). These names and their values stay as they are; new values may
+    be added, so an unknown one counts as not chosen. The accent colour is not shared: every app
+    has its own on purpose.
+29. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

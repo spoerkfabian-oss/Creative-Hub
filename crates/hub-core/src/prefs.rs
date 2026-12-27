@@ -292,6 +292,22 @@ mod tests {
         all_different::<Keep>();
     }
 
+    /// The other apps may read these from the hub's settings file (ARCHITECTURE, rule 28).
+    #[test]
+    fn what_other_apps_read_never_changes() {
+        let mut file = Map::new();
+        Prefs::default().write(&mut file);
+        for (key, value) in [("look", "dark"), ("text", "normal"), ("language", "en")] {
+            assert_eq!(file[key], value);
+        }
+        fn keys<C: Choice>() -> Vec<&'static str> {
+            C::ALL.iter().map(|c| c.key()).collect()
+        }
+        assert_eq!(keys::<Mode>(), ["dark", "light", "system"]);
+        assert_eq!(keys::<TextSize>(), ["small", "normal", "large"]);
+        assert_eq!(keys::<Language>(), ["en", "de"]);
+    }
+
     #[test]
     fn choices_survive_and_nonsense_counts_as_not_chosen() {
         let prefs = Prefs {
