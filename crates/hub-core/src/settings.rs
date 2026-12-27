@@ -1,4 +1,4 @@
-//! What the hub remembers: folders the user chose, builds the hub installed and its look.
+//! What the hub remembers: folders the user chose, builds the hub installed and the user's choices.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::catalog::{catalog, AppId, Platform};
 use crate::install::{Fingerprint, Record};
+use crate::prefs::Prefs;
 
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
@@ -21,8 +22,15 @@ pub struct Settings {
     records: BTreeMap<&'static str, Record>,
     /// Newest builds from which the user went back to an older one.
     skipped: BTreeMap<&'static str, u64>,
-    light: bool,
-    system_frame: bool,
+    /// Apps that are updated without a click.
+    auto: BTreeSet<&'static str>,
+    /// Builds whose install the user stopped or that could not be installed.
+    stopped: BTreeMap<&'static str, u64>,
+    prefs: Prefs,
+    /// Where backups go.
+    backup_folder: Option<PathBuf>,
+    /// The user's own folders that are backed up too.
+    backup_extra: Vec<PathBuf>,
 }
 
 impl Settings {
@@ -76,24 +84,64 @@ impl Settings {
         self.skipped.insert(id.key(), build);
     }
 
-    /// Whether the user chose the light look instead of the dark one.
-    pub fn light(&self) -> bool {
-        self.light
+    /// Whether `id` is updated without a click.
+    pub fn auto(&self, id: AppId) -> bool {
+        self.auto.contains(id.key())
     }
 
-    /// Remembers whether the user wants the light look.
-    pub fn set_light(&mut self, light: bool) {
-        self.light = light;
+    /// Changes whether `id` is updated without a click.
+    pub fn change_auto(&mut self, id: AppId) {
+        if !self.auto.remove(id.key()) {
+            self.auto.insert(id.key());
+        }
     }
 
-    /// Whether the user chose the system's title bar instead of the hub's own window buttons.
-    pub fn system_frame(&self) -> bool {
-        self.system_frame
+    /// The build of `id` whose install was stopped or failed: it is not started again without a
+    /// click.
+    pub fn stopped(&self, id: AppId) -> Option<u64> {
+        self.stopped.get(id.key()).copied()
     }
 
-    /// Changes between the system's title bar and the hub's own window buttons.
-    pub fn change_frame(&mut self) {
-        self.system_frame = !self.system_frame;
+    /// Remembers that the install of `build` of `id` was stopped or failed.
+    pub fn stop(&mut self, id: AppId, build: u64) {
+        self.stopped.insert(id.key(), build);
+    }
+
+    /// The user's choices on the settings page.
+    pub fn prefs(&self) -> Prefs {
+        self.prefs
+    }
+
+    /// Remembers the user's choices on the settings page.
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
+    }
+
+    /// Where backups go (`None` = not chosen yet).
+    pub fn backup_folder(&self) -> Option<&Path> {
+        self.backup_folder.as_deref()
+    }
+
+    /// Remembers where backups go.
+    pub fn set_backup_folder(&mut self, folder: PathBuf) {
+        self.backup_folder = Some(folder);
+    }
+
+    /// The user's own folders that are backed up too.
+    pub fn backup_extra(&self) -> &[PathBuf] {
+        &self.backup_extra
+    }
+
+    /// Backs up `folder` too.
+    pub fn add_backup_extra(&mut self, folder: PathBuf) {
+        if !self.backup_extra.contains(&folder) {
+            self.backup_extra.push(folder);
+        }
+    }
+
+    /// Backs up `folder` no longer.
+    pub fn remove_backup_extra(&mut self, folder: &Path) {
+        self.backup_extra.retain(|f| f != folder);
     }
 
     /// Reads the file's text; entries that make no sense are left out.
@@ -105,10 +153,14 @@ impl Settings {
             _ => return Err(Unreadable::Damaged),
         }
         let mut settings = Settings {
-            light: value["light"] == true,
-            system_frame: value["system_frame"] == true,
+            prefs: Prefs::parse(&value),
+            backup_folder: value["backup"]["folder"].as_str().map(PathBuf::from),
             ..Settings::default()
         };
+        let extra = value["backup"]["extra"].as_array();
+        for folder in extra.into_iter().flatten().filter_map(Value::as_str) {
+            settings.add_backup_extra(PathBuf::from(folder));
+        }
         for id in catalog().iter().map(|a| a.id) {
             let app = &value["apps"][id.key()];
             if let Some(folder) = app["folder"].as_str() {
@@ -117,8 +169,14 @@ impl Settings {
                     settings.agree_to_folder(id, Path::new(folder));
                 }
             }
+            if app["auto"] == true {
+                settings.auto.insert(id.key());
+            }
             if let Some(build) = app["skipped"].as_u64() {
                 settings.skip(id, build);
+            }
+            if let Some(build) = app["stopped"].as_u64() {
+                settings.stop(id, build);
             }
             let number = |key: &str| app["installed"][key].as_u64();
             if let (Some(build), Some(size), Some(modified)) =
@@ -150,22 +208,31 @@ impl Settings {
                 });
                 app.insert("installed".to_owned(), installed);
             }
+            if self.auto(id) {
+                app.insert("auto".to_owned(), json!(true));
+            }
             if let Some(build) = self.skipped(id) {
                 app.insert("skipped".to_owned(), json!(build));
+            }
+            if let Some(build) = self.stopped(id) {
+                app.insert("stopped".to_owned(), json!(build));
             }
             if !app.is_empty() {
                 apps.insert(id.key().to_owned(), Value::Object(app));
             }
         }
-        Some(format!(
-            "{:#}\n",
-            json!({
-                "version": VERSION,
-                "apps": apps,
-                "light": self.light,
-                "system_frame": self.system_frame,
-            })
-        ))
+        let mut file = serde_json::Map::new();
+        file.insert("version".to_owned(), json!(VERSION));
+        file.insert("apps".to_owned(), Value::Object(apps));
+        self.prefs.write(&mut file);
+        let mut backup = serde_json::Map::new();
+        if let Some(folder) = self.backup_folder() {
+            backup.insert("folder".to_owned(), json!(folder.to_str()?));
+        }
+        let extra: Option<Vec<_>> = self.backup_extra.iter().map(|f| f.to_str()).collect();
+        backup.insert("extra".to_owned(), json!(extra?));
+        file.insert("backup".to_owned(), Value::Object(backup));
+        Some(format!("{:#}\n", Value::Object(file)))
     }
 }
 
@@ -274,15 +341,27 @@ mod tests {
             .change(|s| {
                 s.set_folder(AppId::Ungine, PathBuf::from("/spiele/Übung"));
                 s.set_record(AppId::Musiton, Some(record(42)));
-                s.set_light(true);
-                s.change_frame();
+                s.set_prefs(Prefs {
+                    messages: false,
+                    ..Prefs::default()
+                });
+                s.change_auto(AppId::Musiton);
+                s.set_backup_folder(PathBuf::from("/usb"));
+                s.add_backup_extra(PathBuf::from("/a"));
+                s.add_backup_extra(PathBuf::from("/a"));
+                s.add_backup_extra(PathBuf::from("/b"));
+                s.remove_backup_extra(Path::new("/b"));
+                s.stop(AppId::Musiton, 43);
             })
             .unwrap();
         let again = Store::load(file.clone());
         assert_eq!(again.settings(), store.settings());
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
-        assert!(again.settings().light());
-        assert!(again.settings().system_frame());
+        assert!(!again.settings().prefs().messages);
+        assert_eq!(again.settings().backup_folder(), Some(Path::new("/usb")));
+        assert_eq!(again.settings().backup_extra(), [PathBuf::from("/a")]);
+        assert!(again.settings().auto(AppId::Musiton));
+        assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();

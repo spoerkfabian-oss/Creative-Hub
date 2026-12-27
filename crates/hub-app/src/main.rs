@@ -12,11 +12,11 @@ use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use hub_app::app::{HubApp, Services};
-use hub_app::computer::Computer;
+use hub_app::computer::{real_time, Computer};
 use hub_app::demo::DemoInstaller;
 use hub_app::github::GithubSource;
 use hub_app::system::RealSystem;
-use hub_app::worker::FolderPicker;
+use hub_app::worker::{FolderPicker, Wanted};
 use hub_core::source::MockSource;
 
 /// The window's icon.
@@ -64,6 +64,7 @@ fn demo_services() -> anyhow::Result<Services> {
     let env = hub_app::demo::prepare(&root)
         .with_context(|| format!("could not prepare the demo in {}", root.display()))?;
     let computer = Computer::new(env, Some(root.join("work")), root.join("settings.json"))
+        .with_user(hub_app::demo::user_dirs(&root), real_time)
         .with_hub(Some(hub_app::demo::own_copy(&root)));
     Ok(Services {
         source: Arc::new(MockSource::demo()),
@@ -71,16 +72,19 @@ fn demo_services() -> anyhow::Result<Services> {
         installer: Arc::new(DemoInstaller {
             pause: Duration::from_millis(50),
         }),
-        pick_folder: Arc::new(move |app| Some(hub_app::demo::chosen_folder(&root, app))),
+        pick_folder: Arc::new(move |wanted| Some(hub_app::demo::picked_folder(&root, wanted))),
     })
 }
 
 /// The system's window for choosing a folder.
 fn folder_dialog() -> FolderPicker {
-    Arc::new(|app| {
-        rfd::FileDialog::new()
-            .set_title(format!("Where is {} installed?", app.name))
-            .pick_folder()
+    Arc::new(|wanted| {
+        let title = match wanted {
+            Wanted::App(app) => format!("Where is {} installed?", app.name),
+            Wanted::Backups => "Where shall backups go?".to_owned(),
+            Wanted::Extra => "Which folder shall be backed up too?".to_owned(),
+        };
+        rfd::FileDialog::new().set_title(title).pick_folder()
     })
 }
 
@@ -114,7 +118,7 @@ fn run() -> anyhow::Result<()> {
             pick_folder: folder_dialog(),
         }
     };
-    let system_frame = services.computer.store().settings().system_frame();
+    let system_frame = services.computer.store().settings().prefs().system_frame;
     let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
     let screenshot = args.screenshot.clone();
     let options = eframe::NativeOptions {

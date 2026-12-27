@@ -42,6 +42,10 @@ pub enum Stage {
     Installing,
     /// Removing; must not be interrupted.
     Removing,
+    /// Backing up; can be cancelled.
+    Saving,
+    /// Bringing back a backup; must not be interrupted.
+    Restoring,
 }
 
 /// How far a job is, shared between its worker and the window.
@@ -49,9 +53,12 @@ pub enum Stage {
 pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
-    /// 0 = downloading, 1 = cancelled, 2 = installing, 3 = removing. One value, so that a job is either
+    /// 0 = downloading or backing up, 1 = cancelled, 2 = installing, 3 = removing, 4 = bringing
+    /// back. One value, so that a job is either
     /// cancelled or installs, never both.
     state: AtomicU8,
+    /// Backing up, not downloading.
+    saving: AtomicBool,
     /// The job needs the user's answer to a system prompt.
     prompt: AtomicBool,
 }
@@ -60,6 +67,7 @@ const DOWNLOADING: u8 = 0;
 const CANCELLED: u8 = 1;
 const INSTALLING: u8 = 2;
 const REMOVING: u8 = 3;
+const RESTORING: u8 = 4;
 
 impl Progress {
     /// The progress of a removal, for which the system asks the user for permission.
@@ -69,6 +77,20 @@ impl Progress {
             prompt: true.into(),
             ..Progress::default()
         }
+    }
+
+    /// The progress of bringing back a backup.
+    pub fn restoring() -> Self {
+        Progress {
+            state: RESTORING.into(),
+            ..Progress::default()
+        }
+    }
+
+    /// Notes whether the job backs up now; before and after that it downloads.
+    pub fn set_saving(&self, saving: bool) {
+        self.set(0, 0);
+        self.saving.store(saving, Ordering::SeqCst);
     }
 
     /// Notes how many bytes have arrived, of how many (0 = unknown).
@@ -90,6 +112,8 @@ impl Progress {
         match self.state.load(Ordering::SeqCst) {
             INSTALLING => Stage::Installing,
             REMOVING => Stage::Removing,
+            RESTORING => Stage::Restoring,
+            _ if self.saving.load(Ordering::SeqCst) => Stage::Saving,
             _ => Stage::Downloading,
         }
     }
@@ -148,8 +172,15 @@ pub trait Installer: Send + Sync {
     ) -> Result<(), JobError>;
     /// Removes `app`; the user's own files stay.
     fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError>;
+    /// Whether `app` is closed, so that its files can be replaced.
+    fn closed(&self, computer: &Computer, app: &AppInfo) -> bool;
     /// Starts the program file `program`.
     fn start(&self, program: &Path) -> std::io::Result<()>;
+    /// Starts the program file `program` and waits until it ends; whether it ended without an
+    /// error. What it writes about problems goes into the file `output`.
+    fn run_app(&self, program: &Path, output: Option<&Path>) -> std::io::Result<bool>;
+    /// Name and version of the system, for problem reports.
+    fn system_name(&self) -> String;
     /// Shows a message on the desktop, if the system can.
     fn tell(&self, title: &str, text: &str);
 }
@@ -192,6 +223,13 @@ fn check_closed(
         Some(name) => Err(JobError::Running(name.to_owned())),
         None => Ok(()),
     }
+}
+
+/// Whether `app` is closed. If that cannot be found out, it counts as closed: the install checks
+/// again and says what is wrong.
+pub fn closed(system: &dyn System, computer: &Computer, app: &AppInfo) -> bool {
+    let answer = check_closed(system, computer, app, &computer.detect(app));
+    !matches!(answer, Err(JobError::Running(_)))
 }
 
 /// The checksum `asset` must have; asks for the release's checksum list if GitHub gave none.

@@ -2,15 +2,19 @@
 //! Every result goes back over a channel, and `ctx` is asked to repaint.
 
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc::Sender, Arc};
+use std::sync::{mpsc::Sender, Arc, Mutex, PoisonError};
 
-use hub_core::catalog::{AppId, AppInfo, HUB};
+use hub_core::backup::{contents, restore, BackupError, Kind, Part};
+use hub_core::catalog::{app as app_info, AppId, AppInfo, HUB};
 use hub_core::install::Installed;
+use hub_core::prefs::Prefs;
 use hub_core::release::Release;
+use hub_core::report::{overview, report, Facts};
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
-use crate::job::{Installer, JobError, Progress};
+use crate::job::{Installer, JobError, Progress, Stage};
+use crate::settings_view::{part_name, size_text, Backups, Space};
 
 /// A result from the background.
 #[derive(Debug)]
@@ -23,14 +27,41 @@ pub enum Msg {
     Builds(AppId, Result<Vec<Release>, FetchError>),
     /// An install, update or removal ended.
     JobDone(AppId, Result<(), JobError>),
+    /// Whether an app whose update waits for that is closed now.
+    Closed(AppId, bool),
+    /// The report of a problem with an app.
+    Report(AppId, String),
+    /// How much space things take.
+    Space(Space),
+    /// What the window says at its lower edge.
+    Notice(String),
+    /// The state of the hub and all apps, ready to copy.
+    Overview(String),
+    /// What there is to back up, and the backups made so far.
+    Backups(Backups),
+    /// What is in the backup with this file, or why it cannot be read.
+    Parts(PathBuf, Result<Vec<Part>, String>),
+    /// Backing up or bringing back ended; what the window says about it.
+    BackupDone(String),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
     /// Something else did not work; shown on the app's card.
     Problem(AppId, String),
 }
 
-/// Asks the user for the folder of an app (`None` = cancelled).
-pub type FolderPicker = Arc<dyn Fn(&AppInfo) -> Option<PathBuf> + Send + Sync>;
+/// What a folder is asked for.
+#[derive(Debug, Clone, Copy)]
+pub enum Wanted {
+    /// Where this app is installed.
+    App(&'static AppInfo),
+    /// Where backups go.
+    Backups,
+    /// A folder that is backed up too.
+    Extra,
+}
+
+/// Asks the user for a folder (`None` = cancelled).
+pub type FolderPicker = Arc<dyn Fn(Wanted) -> Option<PathBuf> + Send + Sync>;
 
 /// Where results go.
 #[derive(Debug, Clone)]
@@ -103,13 +134,180 @@ pub fn install(
             // Not saved means only that the user is asked again next time.
             let _ = computer.store().change(|s| s.agree_to_folder(app.id, &dir));
         }
-        let result = installer.install(&computer, app, &release, &progress);
+        let mut left_out = Vec::new();
+        let result = save_first(&*installer, &computer, app, &progress).and_then(|names| {
+            left_out = names;
+            installer.install(&computer, app, &release, &progress)
+        });
         if let (Ok(()), Some(build)) = (&result, decision.skip) {
             // Not saved means only that "Update all" installs that build after the next start.
             let _ = computer.store().change(|s| s.skip(app.id, build));
         }
+        // A failed download is worth another try after the next start; asking for the password
+        // again is not.
+        let stopped = matches!(result, Err(JobError::Cancelled))
+            || (result.is_err() && progress.stage() == Stage::Installing);
+        if let (true, None, Some(build)) = (stopped, decision.skip, release.version.build) {
+            // Not saved means only that an automatic update tries it again after the next start.
+            let _ = computer.store().change(|s| s.stop(app.id, build));
+        }
         reply.send(Msg::Local(app.id, computer.detect(app)));
+        let ended = result.is_ok();
         reply.send(Msg::JobDone(app.id, result));
+        if ended && !left_out.is_empty() {
+            let names = some_names(&left_out);
+            let text = format!("The backup before this update is without: {names}");
+            reply.send(Msg::Problem(app.id, text));
+        }
+    });
+}
+
+/// Backs up `app` before its update, if the user wants that; what is not in it. An app that still runs is not
+/// updated yet, so it is not backed up yet either.
+fn save_first(
+    installer: &dyn Installer,
+    computer: &Computer,
+    app: &AppInfo,
+    progress: &Progress,
+) -> Result<Vec<String>, JobError> {
+    let wanted = {
+        let store = computer.store();
+        let settings = store.settings();
+        settings.prefs().save_first && settings.backup_folder().is_some()
+    };
+    let installed = || computer.detect(app) != Installed::NotInstalled;
+    if !wanted || !installed() || !installer.closed(computer, app) {
+        return Ok(Vec::new());
+    }
+    progress.set_saving(true);
+    let result = computer.back_up(Some(app.id), progress);
+    progress.set_saving(false);
+    match result {
+        Ok(made) => Ok(made.left_out),
+        Err(BackupError::Nothing) => Ok(Vec::new()),
+        Err(BackupError::Cancelled) => Err(JobError::Cancelled),
+        Err(e) => Err(JobError::Other(format!(
+            "Nothing was updated, because the backup before it failed: {e}"
+        ))),
+    }
+}
+
+/// Most names in a message about a backup.
+const NAMES: usize = 4;
+
+/// `names` in one line; only the first few.
+fn some_names(names: &[String]) -> String {
+    let first = names[..names.len().min(NAMES)].join(", ");
+    match names.len().saturating_sub(NAMES) {
+        0 => first,
+        more => format!("{first} and {more} more"),
+    }
+}
+
+/// Looks what there is to back up, and which backups there are.
+pub fn look_for_backups(computer: Arc<Computer>, reply: Reply) {
+    std::thread::spawn(move || reply.send(Msg::Backups(Backups::look(&computer))));
+}
+
+/// Lets the user choose a folder for backups, or one more to back up, and remembers it.
+pub fn choose_backup_folder(
+    pick: FolderPicker,
+    computer: Arc<Computer>,
+    wanted: Wanted,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let Some(folder) = pick(wanted) else {
+            return;
+        };
+        let saved = computer.store().change(|s| match wanted {
+            Wanted::Extra => s.add_backup_extra(folder),
+            _ => s.set_backup_folder(folder),
+        });
+        reply.send(Msg::Backups(Backups::look(&computer)));
+        if let Err(e) = saved {
+            reply.send(Msg::Notice(format!("The folder could not be saved: {e}")));
+        }
+    });
+}
+
+/// Backs up `folder` no longer.
+pub fn forget_backup_folder(computer: Arc<Computer>, folder: PathBuf, reply: Reply) {
+    std::thread::spawn(move || {
+        // Not saved means only that it is backed up again after the next start.
+        let _ = computer.store().change(|s| s.remove_backup_extra(&folder));
+        reply.send(Msg::Backups(Backups::look(&computer)));
+    });
+}
+
+/// Backs up everything.
+pub fn back_up(computer: Arc<Computer>, progress: Arc<Progress>, reply: Reply) {
+    std::thread::spawn(move || {
+        let text = match computer.back_up(None, &progress) {
+            Ok(made) if made.left_out.is_empty() => {
+                format!("Backed up: {}", size_text(made.size))
+            }
+            Ok(made) => format!(
+                "Backed up: {}. Not in it, because it is gone, a link or cannot be read: {}",
+                size_text(made.size),
+                some_names(&made.left_out)
+            ),
+            Err(BackupError::Cancelled) => "The backup was cancelled".to_owned(),
+            Err(e) => format!("Nothing was backed up: {e}"),
+        };
+        reply.send(Msg::Backups(Backups::look(&computer)));
+        reply.send(Msg::BackupDone(text));
+    });
+}
+
+/// Looks what is in the backup `file`.
+pub fn open_backup(file: PathBuf, reply: Reply) {
+    std::thread::spawn(move || {
+        let parts = contents(&file).map_err(|e| e.to_string());
+        reply.send(Msg::Parts(file, parts));
+    });
+}
+
+/// Brings `parts` of the backup `file` back.
+pub fn bring_back(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    file: PathBuf,
+    parts: Vec<Part>,
+    progress: Arc<Progress>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let watch = |done, all| {
+            progress.set(done, all);
+            true
+        };
+        let (mut back, mut failed) = (Vec::new(), Vec::new());
+        for part in &parts {
+            let info = part.app.and_then(app_info);
+            let name = part_name(part);
+            // It would write its old settings over the ones from the backup when it closes.
+            let open = info.filter(|app| !installer.closed(&computer, app));
+            if let (Some(app), Kind::Settings(_)) = (open, part.kind) {
+                failed.push(format!("{name} (please close {} first)", app.name));
+                continue;
+            }
+            match restore(&file, part, &computer.dirs, (computer.now)(), &watch) {
+                Ok(dir) if part.kind == Kind::Project => {
+                    back.push(format!("{name} in {}", dir.display()));
+                }
+                Ok(_) => back.push(name),
+                Err(e) => failed.push(format!("{name} ({e})")),
+            }
+        }
+        let mut text = Vec::new();
+        if !back.is_empty() {
+            text.push(format!("Brought back: {}", some_names(&back)));
+        }
+        if !failed.is_empty() {
+            text.push(format!("Not brought back: {}", some_names(&failed)));
+        }
+        reply.send(Msg::BackupDone(text.join("\n")));
     });
 }
 
@@ -158,47 +356,130 @@ pub fn update_hub(
     });
 }
 
+/// Looks whether `app` is closed.
+pub fn look_closed(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        // The app may have been removed or updated in another way while it was waited for.
+        reply.send(Msg::Local(app.id, computer.detect(app)));
+        reply.send(Msg::Closed(app.id, installer.closed(&computer, app)));
+    });
+}
+
 /// Shows a message on the desktop.
 pub fn tell(installer: Arc<dyn Installer>, title: String, text: &'static str) {
     std::thread::spawn(move || installer.tell(&title, text));
 }
 
-/// Remembers whether the window of `ctx` has the light look.
-pub fn save_look(computer: Arc<Computer>, ctx: egui::Context) {
+/// Remembers the user's choices on the settings page.
+pub fn save_prefs(computer: Arc<Computer>, prefs: Arc<Mutex<Prefs>>) {
     std::thread::spawn(move || {
-        // Not saved means only that the hub starts with the former look.
-        // The look is read once the settings are ours, so the last of quick clicks counts.
-        let _ = computer
-            .store()
-            .change(|s| s.set_light(ctx.theme() == egui::Theme::Light));
+        let mut store = computer.store();
+        // Read once the settings are ours, so the last of quick clicks counts.
+        let prefs = *prefs.lock().unwrap_or_else(PoisonError::into_inner);
+        // Not saved means only that the hub starts with the former choices.
+        let _ = store.change(|s| s.set_prefs(prefs));
     });
 }
 
-/// Remembers that the user changed between the system's title bar and the hub's own buttons.
-pub fn save_frame(computer: Arc<Computer>) {
+/// Counts how much space the apps and the hub's own files take; `delete`: deletes the hub's own
+/// files first.
+pub fn count_space(computer: Arc<Computer>, delete: bool, reply: Reply) {
     std::thread::spawn(move || {
-        // Not saved means only that the hub starts with the former one. Each click turns the
-        // setting around, so the order of quick clicks does not matter.
-        let _ = computer.store().change(|s| s.change_frame());
-    });
-}
-
-/// Starts the program file `program` of the app `id`.
-pub fn start(installer: Arc<dyn Installer>, id: AppId, program: PathBuf, reply: Reply) {
-    std::thread::spawn(move || {
-        if let Err(e) = installer.start(&program) {
-            reply.send(Msg::Problem(
-                id,
-                format!("The app could not be started: {e}"),
-            ));
+        if delete {
+            computer.delete_downloads();
         }
+        reply.send(Msg::Space(computer.space()));
     });
+}
+
+/// Puts together the state of the hub and all apps.
+pub fn write_overview(
+    installer: Arc<dyn Installer>,
+    hub: Option<u64>,
+    apps: Vec<(&'static AppInfo, Option<Installed>, String)>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let text = overview(hub, &installer.system_name(), &apps);
+        reply.send(Msg::Overview(text));
+    });
+}
+
+/// Remembers that the user changed whether `id` is updated automatically.
+pub fn save_auto(computer: Arc<Computer>, id: AppId) {
+    std::thread::spawn(move || {
+        // Not saved means only that the hub starts with the former choice.
+        let _ = computer.store().change(|s| s.change_auto(id));
+    });
+}
+
+/// Starts the program file `program` of `app` and reports if it ends with an error.
+pub fn start(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    program: PathBuf,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let output = computer.output_file(app.id);
+        let problem = match installer.run_app(&program, output.as_deref()) {
+            Ok(true) => return,
+            Ok(false) => format!("{} ended with an error", app.name),
+            Err(e) => format!("The app could not be started: {e}"),
+        };
+        reply.send(Msg::Problem(app.id, problem));
+    });
+}
+
+/// Puts together the report of a problem with `app`; `newest` and `message`: what its card says.
+pub fn write_report(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    app: &'static AppInfo,
+    newest: Option<String>,
+    message: Option<String>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let output = computer.output_file(app.id);
+        let output = output.and_then(|file| end_of(&file).ok());
+        let home = std::env::home_dir();
+        let text = report(&Facts {
+            app,
+            installed: &computer.detect(app),
+            newest: newest.as_deref(),
+            hub: computer.hub.as_ref().map(|h| h.build),
+            system: &installer.system_name(),
+            message: message.as_deref(),
+            output: &output.unwrap_or_default(),
+            home: home.as_deref().and_then(Path::to_str),
+        });
+        reply.send(Msg::Report(app.id, text));
+    });
+}
+
+/// The end of a file that may be long.
+pub fn end_of(file: &Path) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const MOST: u64 = 16_000;
+    let mut file = std::fs::File::open(file)?;
+    let start = file.metadata()?.len().saturating_sub(MOST);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(MOST).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Lets the user choose the folder `app` is installed in, and remembers it.
 pub fn locate(pick: FolderPicker, computer: Arc<Computer>, app: &'static AppInfo, reply: Reply) {
     std::thread::spawn(move || {
-        let Some(picked) = pick(app) else {
+        let Some(picked) = pick(Wanted::App(app)) else {
             return;
         };
         let program = app.program(computer.env.platform);

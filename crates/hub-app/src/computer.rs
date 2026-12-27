@@ -4,7 +4,9 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use hub_core::backup::{self, BackupError, Made, Plan, UserDirs};
 use hub_core::catalog::{catalog, AppId, AppInfo, Platform, HUB};
 use hub_core::install::{
     candidate_dirs, detect, installed_package, parse_build_file, Env, InstallKind, Installed, Known,
@@ -12,6 +14,9 @@ use hub_core::install::{
 use hub_core::package::{make_private_dir, work_dir, PackageError};
 use hub_core::settings::{default_file, Store};
 use hub_core::swap::recover;
+
+use crate::job::Progress;
+use crate::settings_view::Space;
 
 /// Number of this build; the release workflow sets it. A hub built by hand has none and never
 /// updates itself.
@@ -43,8 +48,18 @@ pub struct Computer {
     pub env: Env,
     /// The running hub, if it can update itself.
     pub hub: Option<OwnCopy>,
+    /// The user's folders in which apps keep their data.
+    pub dirs: UserDirs,
+    /// The time, in seconds since 1970.
+    pub now: fn() -> u64,
     work: Option<PathBuf>,
     store: Mutex<Store>,
+}
+
+/// The time of the real clock.
+pub fn real_time() -> u64 {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    time.map_or(0, |t| t.as_secs())
 }
 
 /// The lock on the folder for downloads.
@@ -61,9 +76,12 @@ impl Drop for WorkLock {
 }
 
 impl Computer {
-    /// A computer with this folder for downloads and this settings file.
+    /// A computer with this folder for downloads and this settings file, but without a clock and
+    /// without the user's folders.
     pub fn new(env: Env, work: Option<PathBuf>, settings: PathBuf) -> Self {
         Computer {
+            dirs: UserDirs::none(env.platform),
+            now: || 0,
             env,
             hub: None,
             work,
@@ -74,7 +92,15 @@ impl Computer {
     /// The real computer (`None` if the home folder is unknown).
     pub fn real() -> Option<Self> {
         let computer = Self::new(Env::detect(), work_dir(), default_file()?);
+        let computer = computer.with_user(UserDirs::detect(), real_time);
         Some(computer.with_hub(OwnCopy::running()))
+    }
+
+    /// The same computer with these folders of the user and this clock.
+    pub fn with_user(mut self, dirs: UserDirs, now: fn() -> u64) -> Self {
+        self.dirs = dirs;
+        self.now = now;
+        self
     }
 
     /// The same computer with this running hub.
@@ -163,6 +189,76 @@ impl Computer {
         Ok(file.try_lock().is_ok().then(|| (dir, WorkLock(file))))
     }
 
+    /// The private file for what `app` writes when the hub starts it (`None` if there is no
+    /// place for it).
+    pub fn output_file(&self, app: AppId) -> Option<PathBuf> {
+        let dir = self.work.as_ref()?;
+        make_private_dir(dir).ok()?;
+        Some(dir.join(format!("output-{}.txt", app.key())))
+    }
+
+    /// What a backup of `app`, or of everything, would hold.
+    pub fn backup_plan(&self, app: Option<AppId>) -> Plan {
+        let extra = self.store().settings().backup_extra().to_vec();
+        backup::plan(&self.dirs, app, &extra)
+    }
+
+    /// Backs up `app`, or everything, into the chosen folder and deletes the oldest backups.
+    pub fn back_up(&self, app: Option<AppId>, progress: &Progress) -> Result<Made, BackupError> {
+        let other = |text: &str| BackupError::Io(std::io::Error::other(text));
+        let (folder, keep) = {
+            let store = self.store();
+            let folder = store.settings().backup_folder().map(Path::to_path_buf);
+            (folder, store.settings().prefs().keep.count())
+        };
+        let folder = folder.ok_or_else(|| other("no folder is chosen"))?;
+        let lock = self.lock_work_dir().map_err(|e| other(&e.to_string()))?;
+        let _lock = lock.ok_or_else(|| other("another Creative Hub is at work; please wait"))?;
+        let hub = self.hub.as_ref().map(|h| h.build);
+        let watch = |done, all| {
+            progress.set(done, all);
+            progress.check().is_ok()
+        };
+        let plan = self.backup_plan(app);
+        let made = backup::create(&plan, &folder, app, hub, (self.now)(), &watch)?;
+        // One backup too many does no harm; the next one tries again.
+        let _ = backup::remove_old(&folder, app, keep, &made.file);
+        Ok(made)
+    }
+
+    /// How much space the apps and the hub's own files take. Programs in a folder that they share
+    /// with others are left out.
+    pub fn space(&self) -> Space {
+        let mut space = Space::default();
+        for app in catalog() {
+            if let Installed::Installed { dir, .. } = self.detect(app) {
+                if dir != Path::new("/usr/bin") {
+                    space.apps.push((app.id, folder_size(&dir)));
+                }
+            }
+        }
+        space.downloads = self.work.as_deref().map_or(0, folder_size);
+        space
+    }
+
+    /// Deletes what is left of downloads, unless another hub is at work. What an open app still
+    /// writes to stays on Windows.
+    pub fn delete_downloads(&self) {
+        let Ok(Some((dir, _lock))) = self.lock_work_dir() else {
+            return;
+        };
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_name() == "lock" {
+                continue;
+            }
+            // What cannot be deleted is still counted.
+            let _ = match entry.file_type() {
+                Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(entry.path()),
+                _ => std::fs::remove_file(entry.path()),
+            };
+        }
+    }
+
     /// Undoes file exchanges that were stopped midway, unless another hub is at work.
     pub fn recover(&self) {
         // Only portable installs on Windows are exchanged file by file.
@@ -182,11 +278,49 @@ impl Computer {
     }
 }
 
+/// Bytes in the files of `dir` and its folders; links are not followed.
+fn folder_size(dir: &Path) -> u64 {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let sizes = entries.map(|entry| match entry.metadata() {
+        Ok(data) if data.is_dir() => folder_size(&entry.path()),
+        Ok(data) if data.is_file() => data.len(),
+        _ => 0,
+    });
+    sizes.sum()
+}
+
 #[cfg(test)]
 mod tests {
     use hub_core::install::PackageSystem;
 
     use super::*;
+
+    #[test]
+    fn space_is_counted_and_downloads_are_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env {
+            platform: Platform::Windows,
+            local_app_data: Some(tmp.path().to_path_buf()),
+            program_files: None,
+            package_system: PackageSystem::None,
+        };
+        let work = tmp.path().join("work");
+        let settings = tmp.path().join("settings.json");
+        let computer = Computer::new(env, Some(work.clone()), settings);
+        let musiton = tmp.path().join("Musiton");
+        std::fs::create_dir_all(musiton.join("fonts")).unwrap();
+        std::fs::write(musiton.join("Musiton.exe"), "12345").unwrap();
+        std::fs::write(musiton.join("fonts").join("a"), "123").unwrap();
+        std::fs::create_dir_all(work.join("ungine")).unwrap();
+        std::fs::write(work.join("ungine").join("setup.exe"), "1234").unwrap();
+        std::fs::write(work.join("output-ungine.txt"), "12").unwrap();
+        let space = computer.space();
+        assert_eq!(space.apps, [(AppId::Musiton, 8)]);
+        assert_eq!(space.downloads, 6);
+        computer.delete_downloads();
+        assert_eq!(computer.space().downloads, 0);
+        assert!(work.join("lock").exists());
+    }
 
     #[test]
     fn only_the_running_hub_is_found() {

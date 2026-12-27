@@ -2,11 +2,14 @@
 //! parsing, install detection, status comparison, the release source trait, and the building
 //! blocks of an update (checksum, unpacking, file exchange, installer commands).
 
+pub mod backup;
 pub mod catalog;
 pub mod command;
 pub mod install;
 pub mod package;
+pub mod prefs;
 pub mod release;
+pub mod report;
 pub mod running;
 pub mod settings;
 pub mod source;

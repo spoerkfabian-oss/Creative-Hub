@@ -10,6 +10,9 @@ crates/
 │  ├─ install.rs   # is an app installed, where, which build, how (setup/portable/package)
 │  ├─ status.rs    # installed vs newest; which release file fits this install
 │  ├─ settings.rs  # chosen folders and installed builds, one JSON file
+│  ├─ prefs.rs     # the user's choices on the settings page
+│  ├─ backup.rs    # where the apps keep settings and projects; writing and bringing back backups
+│  ├─ report.rs    # problem reports and the state of the hub as text
 │  ├─ package.rs   # private download folder, address and SHA-256 check, unpacking
 │  ├─ swap.rs      # replaces the files of a portable copy, all or none
 │  ├─ command.rs   # the installer commands and their exit codes
@@ -18,6 +21,7 @@ crates/
 └─ hub-app/    # the window (egui/eframe), binary `creative-hub`
    ├─ app.rs       # HubApp (eframe::App): holds the cards, drains the channel, execute(Action)
    ├─ view.rs      # cards; pure drawing that returns Actions
+   ├─ settings_view.rs # the settings page; pure drawing like view.rs
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
    ├─ job.rs       # one install or update from download to result; System and Installer traits
    ├─ look.rs      # colours, shapes and font of the suite, dark and light
@@ -43,8 +47,9 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
    channel, then asks egui to repaint. The window drains the channel every frame, in
    `App::logic`: eframe calls that also while the window is minimized, but not `App::ui`. A check sends
    `Msg::Local` then `Msg::Latest` per app.
-3. Requests only on start, on "Refresh" (disabled while a check runs) and once an hour while the
-   window is open (GitHub allows 60 per hour without login). The hourly check asks only for the
+3. Requests only on start, on "Refresh" (disabled while a check runs) and as often as chosen while
+   the window is open: every hour, 6 hours (at first) or day, or never (GitHub allows 60 per hour
+   without login). That check asks only for the
    releases and leaves the cards as they are; without an answer the known release stays. A 403 counts as the rate limit only when `x-ratelimit-remaining` is 0.
 4. Installed build, first answer wins: `build.txt` in the install folder or next to the program
    (contract with the app projects); the Linux package's version; the hub's own record of what it
@@ -81,5 +86,30 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 15. Going back to an older build is the normal install job with an older release (`releases?per_page=30`,
     asked for only when the user opens the list). The newest build at that time is saved as `skipped`;
     "Update all" and the desktop messages leave it out, the card's own "Update" does not.
-16. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+16. An install that finds the app running becomes `Pending`: every 5 seconds a worker looks whether the
+    app is closed (`Installer::closed`), then the normal job starts, with all its checks. It is kept in
+    memory only: closing the hub forgets it.
+17. When an update skips builds, the list of builds is asked for once per newest build, so that the
+    card also shows what was new in the missed ones. A full check costs at most two requests per app.
+18. "Start" keeps what the app writes to its error output in the private download folder
+    (`output-<app>.txt`, replaced at every start). A problem report is built from it on a worker
+    (`hub_core::report`), with the home folder shown as `~`. Nothing is sent. While the hub is open
+    it shortens the file to its end once it is longer than 1 MB.
+19. Automatic updates go through the normal batch. No build is started by itself after somebody or
+    something started it before in this run; one that was cancelled or whose installer failed is
+    remembered (`stopped` in the settings) and not tried again after a restart either. A failed or
+    waiting automatic update is reported like any new build.
+20. A backup is a plain zip file, `creative-hub[-<app>]-<UTC time>.zip`, with `backup.json` as its
+    list of contents (version 1). It is written as `.part`, read back completely, then renamed. Per
+    kind (everything, or one app) the chosen number stays; only files with exactly such a name are
+    ever deleted. `PLACES` in `backup.rs` says where each app keeps settings; caches, logs, session
+    files and Ungine's signing keys stay out, links are not followed.
+21. Bringing back overwrites nothing. Settings go only to the places in `PLACES`, never to a path from
+    the backup; what they replace is moved into `before restore <time>` in the same folder. Projects
+    go to where they were below the home folder, or beside it if something is there; never into
+    hidden folders or `AppData`. The hub's own settings are in the backup, but are not brought back.
+22. A backup of everything is a job of the hub itself (`AppId::Hub`, `Stage::Saving` or `Restoring`),
+    so nothing is installed at the same time. "Back up an app before its update" runs in the
+    worker right before the install, once the app is closed; if it fails, nothing is updated.
+23. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

@@ -1421,6 +1421,7 @@ dependencies = [
  "hub-core",
  "png",
  "rfd",
+ "serde_json",
  "sha2",
  "sysinfo",
  "tempfile",
