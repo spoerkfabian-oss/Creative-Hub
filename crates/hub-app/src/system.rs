@@ -10,6 +10,7 @@ use std::time::Duration;
 use hub_core::backup::UserDirs;
 use hub_core::catalog::{AppInfo, Platform};
 use hub_core::command::{desktop_message, linux_autostart, windows_autostart, CommandLine};
+use hub_core::measure::{stop, START};
 use hub_core::release::Release;
 use hub_core::running::Process;
 
@@ -124,6 +125,10 @@ impl System for RealSystem {
             }
         }
         Ok(run.status()?.code())
+    }
+
+    fn pause(&self) {
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -258,6 +263,18 @@ impl Installer for RealSystem {
         let dir = UserDirs::detect().config;
         let dir = dir.ok_or_else(|| refused("your home folder is unknown"))?;
         set_autostart(&dir.join("autostart"), program, on)
+    }
+
+    fn measure(&self, program: &Path, on: bool) -> std::io::Result<()> {
+        if on {
+            let mut child = launch(program, &[START.into()], Stdio::null())?;
+            std::thread::spawn(move || child.wait());
+            return Ok(());
+        }
+        match self.run(&stop(program.to_path_buf()))? {
+            Some(0) => Ok(()),
+            _ => Err(std::io::Error::other("Timesaver reported a problem")),
+        }
     }
 
     fn tell(&self, title: &str, text: &str) {

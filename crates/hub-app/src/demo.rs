@@ -98,6 +98,10 @@ impl Installer for DemoInstaller {
         Ok(())
     }
 
+    fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+        Ok(())
+    }
+
     fn tell(&self, _title: &str, _text: &str) {}
 }
 
@@ -126,6 +130,7 @@ pub fn user_dirs(root: &Path) -> UserDirs {
         home: Some(home),
         config: Some(app_data.clone()),
         data: Some(app_data),
+        state: None,
     }
 }
 

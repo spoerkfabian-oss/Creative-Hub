@@ -62,6 +62,8 @@ pub struct UserDirs {
     pub config: Option<PathBuf>,
     /// `%APPDATA%`, or `~/.local/share` on Linux.
     pub data: Option<PathBuf>,
+    /// `%LOCALAPPDATA%`, or `~/.local/state` on Linux.
+    pub state: Option<PathBuf>,
 }
 
 impl UserDirs {
@@ -72,6 +74,7 @@ impl UserDirs {
             home: None,
             config: None,
             data: None,
+            state: None,
         }
     }
 
@@ -83,14 +86,20 @@ impl UserDirs {
                 .filter(|p| p.is_absolute())
         };
         let platform = Platform::current();
-        let (home, config, data) = match platform {
-            Platform::Windows => (dir("USERPROFILE"), dir("APPDATA"), dir("APPDATA")),
+        let (home, config, data, state) = match platform {
+            Platform::Windows => (
+                dir("USERPROFILE"),
+                dir("APPDATA"),
+                dir("APPDATA"),
+                dir("LOCALAPPDATA"),
+            ),
             Platform::Linux => {
                 let home = dir("HOME");
                 let below = |path: &str| home.as_ref().map(|h| h.join(path));
                 let config = dir("XDG_CONFIG_HOME").or_else(|| below(".config"));
                 let data = dir("XDG_DATA_HOME").or_else(|| below(".local/share"));
-                (home, config, data)
+                let state = dir("XDG_STATE_HOME").or_else(|| below(".local/state"));
+                (home, config, data, state)
             }
         };
         UserDirs {
@@ -98,6 +107,7 @@ impl UserDirs {
             home,
             config,
             data,
+            state,
         }
     }
 }
@@ -1185,6 +1195,7 @@ mod tests {
             home: Some(home.clone()),
             config: Some(home.join(".config")),
             data: Some(home.join(".local/share")),
+            state: None,
         };
         let game = home.join("Documents/Ungine Projects/Game");
         write(game.join("Game.ungineproj"), "game");
@@ -1329,6 +1340,7 @@ mod tests {
             home: Some(new.clone()),
             config: Some(new.join(".config")),
             data: Some(new.join(".local/share")),
+            state: None,
             ..dirs
         };
         // The folder is there already, but without the song.

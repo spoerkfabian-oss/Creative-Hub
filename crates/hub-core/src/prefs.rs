@@ -193,6 +193,8 @@ pub struct Prefs {
     pub background: bool,
     /// It starts with the computer, without a window.
     pub autostart: bool,
+    /// Timesaver measures the open apps without a window.
+    pub measure: bool,
 }
 
 impl Default for Prefs {
@@ -211,6 +213,7 @@ impl Default for Prefs {
             save_first: false,
             background: false,
             autostart: false,
+            measure: false,
         }
     }
 }
@@ -238,6 +241,7 @@ impl Prefs {
             save_first: yes("backup_before_update", default.save_first),
             background: yes("background", default.background),
             autostart: yes("autostart", default.autostart),
+            measure: yes("measure", default.measure),
         }
     }
 
@@ -258,6 +262,7 @@ impl Prefs {
             ("backup_before_update", json!(self.save_first)),
             ("background", json!(self.background)),
             ("autostart", json!(self.autostart)),
+            ("measure", json!(self.measure)),
         ] {
             file.insert(key.to_owned(), value);
         }
@@ -324,6 +329,7 @@ mod tests {
             save_first: true,
             background: true,
             autostart: true,
+            measure: true,
         };
         let mut file = Map::new();
         prefs.write(&mut file);

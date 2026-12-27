@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use hub_core::catalog::{app, catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
+use hub_core::measure;
 use hub_core::prefs::Prefs;
 use hub_core::projects::Project;
 use hub_core::release::Release;
@@ -28,11 +29,11 @@ use crate::view::{
 };
 use crate::window_bar;
 use crate::worker::{
-    back_up, bring_back, change_collections, check_releases, choose_backup_folder, count_space,
-    forget_backup_folder, install, list_builds, locate, look_closed, look_for_backups,
-    look_for_projects, open_backup, refresh, remove, save_auto, save_prefs, save_told, start,
-    start_with_computer, tell, update_hub, write_overview, write_report, Decision, FolderPicker,
-    Msg, Reply, Wanted,
+    self, back_up, bring_back, change_collections, check_releases, choose_backup_folder,
+    count_space, forget_backup_folder, install, list_builds, locate, look_closed, look_for_backups,
+    look_for_projects, open_backup, read_measurements, refresh, remove, save_auto, save_prefs,
+    save_told, start, start_with_computer, tell, update_hub, write_overview, write_report,
+    Decision, FolderPicker, Msg, Reply, Wanted,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -106,6 +107,8 @@ pub struct HubApp {
     unanswered: usize,
     /// New builds the user knows of: seen in the window or told on the desktop.
     known: HashMap<AppId, u64>,
+    /// Timesaver was asked to measure without a window.
+    measuring: bool,
     /// The user's choices; shared with the thread that saves them.
     prefs: Arc<Mutex<Prefs>>,
     /// What the window shows.
@@ -228,6 +231,7 @@ impl HubApp {
             last_check: 0.0,
             unanswered,
             known,
+            measuring: false,
             prefs: Arc::new(Mutex::new(prefs)),
             place: Place::Apps,
             projects: None,
@@ -313,7 +317,7 @@ impl HubApp {
                     self.space = Some(space);
                     continue;
                 }
-                Msg::Overview(text) => {
+                Msg::Copy(text) => {
                     self.reply.ctx.copy_text(text);
                     self.notice = Some(COPIED.to_owned());
                     continue;
@@ -696,6 +700,10 @@ impl HubApp {
             Action::ShowBackup(file) => open_backup(file, self.reply.clone()),
             Action::CloseBackup => self.open = None,
             Action::BringBack(folder) => self.bring_back(folder.as_deref()),
+            Action::CopyMeasurements => {
+                let computer = self.services.computer.clone();
+                read_measurements(computer, self.reply.clone());
+            }
             Action::CopyOverview => {
                 let apps = self.cards.iter().map(|card| {
                     let newest = latest_text(card.latest.as_ref());
@@ -771,6 +779,9 @@ impl HubApp {
             let program = services.computer.hub.as_ref().map(|h| h.program.clone());
             let reply = self.reply.clone();
             start_with_computer(services.installer, program, prefs.autostart, reply);
+        }
+        if before.measure && !prefs.measure {
+            self.set_measuring(false);
         }
         save_prefs(self.services.computer.clone(), self.prefs.clone());
     }
@@ -1125,7 +1136,33 @@ impl HubApp {
         self.look_for_closed(now);
         self.tell_news(ctx);
         self.update_by_itself();
+        self.keep_measuring();
         self.guard_close(ctx);
+    }
+
+    /// Lets Timesaver measure if the user wants that, also again after an update of Timesaver:
+    /// the install ends the measuring, and nothing may start it before the install is over.
+    fn keep_measuring(&mut self) {
+        const ID: AppId = AppId::Timesaver;
+        let busy = self.closing
+            || self.job.as_ref().is_some_and(|(id, _)| *id == ID)
+            || self.pending.iter().any(|p| p.id == ID);
+        let platform = self.services.computer.env.platform;
+        let card = self.cards.iter().find(|c| c.info.id == ID);
+        let installed = card.and_then(|c| c.installed.as_ref());
+        let able = installed.is_some_and(|i| measure::program(i, platform).is_some());
+        let wanted = self.prefs().measure && able && !busy;
+        if wanted && !self.measuring {
+            self.set_measuring(true);
+        }
+        self.measuring = wanted;
+    }
+
+    /// Asks Timesaver to measure, or to end that.
+    fn set_measuring(&self, on: bool) {
+        let services = self.services.clone();
+        let reply = self.reply.clone();
+        worker::measure(services.installer, services.computer, on, reply);
     }
 
     /// Keeps the window open while files are being replaced; a download just stops.
@@ -1280,9 +1317,9 @@ impl eframe::App for HubApp {
 mod tests {
     use std::path::PathBuf;
 
-    use hub_core::backup::Contents;
+    use hub_core::backup::{Contents, UserDirs};
     use hub_core::catalog::AppInfo;
-    use hub_core::install::InstallKind;
+    use hub_core::install::{Env, InstallKind};
     use hub_core::prefs::{CheckEvery, Mode};
 
     use super::*;
@@ -1350,6 +1387,10 @@ mod tests {
             Ok(())
         }
 
+        fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+
         fn tell(&self, _: &str, _: &str) {}
     }
 
@@ -1396,6 +1437,10 @@ mod tests {
             Ok(())
         }
 
+        fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+
         fn tell(&self, _: &str, _: &str) {}
     }
 
@@ -1439,6 +1484,10 @@ mod tests {
         }
 
         fn start_with_computer(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
             Ok(())
         }
 
@@ -1794,6 +1843,10 @@ mod tests {
                 Ok(())
             }
 
+            fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+                Ok(())
+            }
+
             fn tell(&self, _: &str, _: &str) {}
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -1975,7 +2028,83 @@ mod tests {
             Ok(())
         }
 
+        fn measure(&self, program: &Path, on: bool) -> std::io::Result<()> {
+            let args = vec![on.to_string().into()];
+            self.0.send((program.to_owned(), args)).unwrap();
+            Ok(())
+        }
+
         fn tell(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn timesaver_measures_as_long_as_the_user_wants_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Timesaver");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("Timesaver.exe"), "").unwrap();
+        std::fs::write(dir.join("build.txt"), measure::SINCE.to_string()).unwrap();
+        let env = Env {
+            local_app_data: Some(tmp.path().to_owned()),
+            ..env()
+        };
+        let mut dirs = UserDirs::none(Platform::Windows);
+        dirs.state = Some(tmp.path().to_owned());
+        let settings = tmp.path().join("settings.json");
+        let computer = Computer::new(env, None, settings).with_user(dirs, || 0);
+        let (tx, started) = mpsc::channel();
+        let mut app = app(&tmp);
+        app.services.computer = Arc::new(computer);
+        app.services.installer = Arc::new(Starts(tx));
+        let timesaver = hub_core::catalog::app(AppId::Timesaver).unwrap();
+        app.cards = vec![AppCard::checking(timesaver)];
+        let expect = |app: &mut HubApp, on: Option<&str>| {
+            app.keep_measuring();
+            match on {
+                Some(on) => {
+                    let (program, args) = started.recv().unwrap();
+                    assert_eq!(
+                        (program, args),
+                        (dir.join("Timesaver.exe"), vec![on.into()])
+                    );
+                }
+                None => assert!(started.try_recv().is_err()),
+            }
+        };
+        let on = Prefs {
+            measure: true,
+            ..Prefs::default()
+        };
+        app.set_prefs(on);
+        assert!(!app.measuring, "nobody knows yet whether it is installed");
+        app.cards[0].installed = Some(app.services.computer.detect(timesaver));
+        expect(&mut app, Some("true"));
+        expect(&mut app, None);
+        // The install ends the measuring; afterwards it goes on.
+        app.job = Some((AppId::Timesaver, Arc::new(Progress::default())));
+        expect(&mut app, None);
+        assert!(!app.measuring);
+        app.job = None;
+        expect(&mut app, Some("true"));
+        app.set_prefs(Prefs::default());
+        expect(&mut app, Some("false"));
+        assert!(!app.measuring);
+
+        // What was measured is copied.
+        for (text, notice) in [(None, "Nothing was measured yet"), (Some("fast"), COPIED)] {
+            if let Some(text) = text {
+                let folder = tmp.path().join("TimesaverRecordings");
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("summary.md"), text).unwrap();
+            }
+            app.notice = None;
+            app.execute(Action::CopyMeasurements);
+            while app.notice.is_none() {
+                app.drain();
+                std::thread::yield_now();
+            }
+            assert_eq!(app.notice.as_deref(), Some(notice));
+        }
     }
 
     #[test]

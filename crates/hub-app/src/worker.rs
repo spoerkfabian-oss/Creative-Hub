@@ -8,6 +8,7 @@ use std::sync::{mpsc::Sender, Arc, Mutex, PoisonError};
 use hub_core::backup::{contents, restore, BackupError, Contents, Kind, Part};
 use hub_core::catalog::{app as app_info, AppId, AppInfo, HUB};
 use hub_core::install::Installed;
+use hub_core::measure;
 use hub_core::prefs::Prefs;
 use hub_core::release::Release;
 use hub_core::report::{overview, report, Facts};
@@ -40,8 +41,8 @@ pub enum Msg {
     NoAutostart(bool, String),
     /// What the window says at its lower edge.
     Notice(String),
-    /// The state of the hub and all apps, ready to copy.
-    Overview(String),
+    /// A text the user wants to copy.
+    Copy(String),
     /// What there is to back up, and the backups made so far.
     Backups(Backups),
     /// What is in the backup with this file, or why it cannot be read.
@@ -427,6 +428,36 @@ pub fn start_with_computer(
     });
 }
 
+/// Lets the installed Timesaver measure without a window, if it can, or ends that.
+pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, on: bool, reply: Reply) {
+    std::thread::spawn(move || {
+        let installed = app_info(AppId::Timesaver).map(|app| computer.detect(app));
+        let program = installed.and_then(|i| measure::program(&i, computer.env.platform));
+        // Another hub may be replacing Timesaver's files; then it measures from the next look on.
+        if on && matches!(computer.lock_work_dir(), Ok(None)) {
+            return;
+        }
+        let done = program.map_or(Ok(()), |p| installer.measure(&p, on));
+        if let Err(e) = done {
+            let what = if on { "started" } else { "ended" };
+            let text = format!("Measuring in the background could not be {what}: {e}");
+            reply.send(Msg::Notice(text));
+        }
+    });
+}
+
+/// Reads the summary of what Timesaver measured, to copy it.
+pub fn read_measurements(computer: Arc<Computer>, reply: Reply) {
+    std::thread::spawn(move || {
+        let file = measure::summary(&computer.dirs);
+        let text = file.and_then(|file| std::fs::read_to_string(file).ok());
+        reply.send(match text.filter(|t| !t.trim().is_empty()) {
+            Some(text) => Msg::Copy(text),
+            None => Msg::Notice("Nothing was measured yet".to_owned()),
+        });
+    });
+}
+
 /// Counts how much space the apps and the hub's own files take; `delete`: deletes the hub's own
 /// files first.
 pub fn count_space(computer: Arc<Computer>, delete: bool, reply: Reply) {
@@ -447,7 +478,7 @@ pub fn write_overview(
 ) {
     std::thread::spawn(move || {
         let text = overview(hub, &installer.system_name(), &apps);
-        reply.send(Msg::Overview(text));
+        reply.send(Msg::Copy(text));
     });
 }
 

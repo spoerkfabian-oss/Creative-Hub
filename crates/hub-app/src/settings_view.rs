@@ -6,6 +6,7 @@ use egui::{vec2, Align, Button, Layout, Sense, Stroke, StrokeKind, Ui, WidgetInf
 use hub_core::backup::{list, Backup, Contents, Item, Kind, Part, Plan};
 use hub_core::catalog::{app as app_info, AppId, HUB};
 use hub_core::install::Env;
+use hub_core::measure;
 use hub_core::prefs::{Accent, CheckEvery, Choice, Prefs};
 
 use crate::computer::Computer;
@@ -599,7 +600,27 @@ fn storage_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     }
 }
 
-fn advanced_ui(ui: &mut Ui, _shown: Shown<'_>, actions: &mut Vec<Action>) {
+fn advanced_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
+    let prefs = shown.prefs;
+    let text = "Timesaver watches how smoothly your open apps run, as long as the computer is on. \
+                Nothing leaves it.";
+    if switch_row(ui, "Measure in the background", text, prefs.measure) {
+        actions.push(Action::SetPrefs(Prefs {
+            measure: !prefs.measure,
+            ..prefs
+        }));
+    }
+    let timesaver = shown.cards.iter().find(|c| c.info.id == AppId::Timesaver);
+    let installed = timesaver.and_then(|c| c.installed.as_ref());
+    let platform = shown.env.platform;
+    let able = installed.is_none_or(|i| measure::program(i, platform).is_some());
+    let text = match able {
+        true => "A short summary, to paste into the chat with Claude".to_owned(),
+        false => format!("Needs Timesaver build {} or newer", measure::SINCE),
+    };
+    if button_row(ui, "Measurements", &text, able, "Copy measurements") {
+        actions.push(Action::CopyMeasurements);
+    }
     let text = "System, the hub's build and the build of every app, to paste into the chat with \
                 Claude. The hub sends nothing itself.";
     if button_row(ui, "State of the hub", text, true, "Copy") {
@@ -746,6 +767,11 @@ mod tests {
             (Page::Updates, APP.name, Action::ChangeAuto(APP.id)),
             (Page::Storage, "Delete", Action::DeleteDownloads),
             (Page::Advanced, "Copy", Action::CopyOverview),
+            (
+                Page::Advanced,
+                "Copy measurements",
+                Action::CopyMeasurements,
+            ),
         ] {
             assert_eq!(run(page, &[click]), [action], "{click}");
         }

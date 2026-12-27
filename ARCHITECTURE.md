@@ -10,6 +10,7 @@ crates/
 │  ├─ install.rs   # is an app installed, where, which build, how (setup/portable/package)
 │  ├─ status.rs    # installed vs newest; which release file fits this install
 │  ├─ settings.rs  # chosen folders and installed builds, one JSON file
+│  ├─ measure.rs   # Timesaver measuring without a window: command line, first build, files
 │  ├─ prefs.rs     # the user's choices on the settings page
 │  ├─ backup.rs    # where the apps keep settings and projects; writing and bringing back backups
 │  ├─ projects.rs  # projects the apps remember, collections of them, how an app opens one
@@ -139,5 +140,10 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     settings file (never write it). These names and their values stay as they are; new values may
     be added, so an unknown one counts as not chosen. The accent colour is not shared: every app
     has its own on purpose.
-29. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+29. Measuring in the background (`hub_core::measure`, `Prefs::measure`, off at first): the hub starts
+    `timesaver --collect`, which goes on without the hub; its files and rules are in Timesaver's
+    `docs/MEASUREMENTS.md`. Only a Timesaver from `measure::SINCE` on is started that way: older ones
+    open a window. Installing or removing Timesaver first runs `--collect-stop`, because Windows
+    cannot replace a running program; `HubApp::keep_measuring` starts it again once the job is over.
+30. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.
