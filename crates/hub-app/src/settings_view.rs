@@ -276,8 +276,13 @@ fn segments<C: Choice>(ui: &mut Ui, chosen: C) -> Option<C> {
 
 /// A setting with a button.
 fn button_row(ui: &mut Ui, title: &str, text: &str, enabled: bool, button: &str) -> bool {
+    plain_button_row(ui, &tr(title), &tr(text), enabled, button)
+}
+
+/// The same for names and paths; only the `button` is translated.
+fn plain_button_row(ui: &mut Ui, title: &str, text: &str, enabled: bool, button: &str) -> bool {
     let mut clicked = false;
-    row(ui, title, text, |ui| {
+    plain_row(ui, title, text, |ui| {
         clicked = ui.add_enabled(enabled, Button::new(tr(button))).clicked();
     });
     clicked
@@ -511,7 +516,7 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             } else {
                 "Already in another folder of this list"
             };
-            if button_row(ui, &path, text, true, "Leave out") {
+            if plain_button_row(ui, &path, &tr(text), true, "Leave out") {
                 actions.push(Action::ForgetBackupFolder(folder.clone()));
             }
         }
@@ -533,7 +538,7 @@ pub fn heading(ui: &mut Ui, text: &str) {
 fn parts_ui(ui: &mut Ui, open: &OpenBackup, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let busy = shown.busy;
     let name = open.file.file_name().unwrap_or_default().to_string_lossy();
-    if button_row(ui, "Backup", &name, true, "All backups") {
+    if plain_button_row(ui, &tr("Backup"), &name, true, "All backups") {
         actions.push(Action::CloseBackup);
     }
     let contents = match &open.contents {
@@ -559,11 +564,12 @@ fn parts_ui(ui: &mut Ui, open: &OpenBackup, shown: Shown<'_>, actions: &mut Vec<
     }
     heading(ui, "In this backup:");
     for part in &contents.parts {
-        let text = match part.kind {
-            Kind::Settings(_) => "",
-            Kind::Project => owner(part.app),
+        let (name, text) = match part.kind {
+            Kind::Settings(_) => (tr(&part_name(part)), String::new()),
+            // The user gave it its name.
+            Kind::Project => (part_name(part), tr(owner(part.app))),
         };
-        if button_row(ui, &part_name(part), text, !busy, "Bring back") {
+        if plain_button_row(ui, &name, &text, !busy, "Bring back") {
             actions.push(Action::BringBack(Some(part.folder.clone())));
         }
     }
@@ -801,6 +807,15 @@ mod tests {
         }
         let damaged = Some(open(Err("damaged".to_owned())));
         assert!(run_with(Page::Backup, look(), damaged, &["damaged"]).is_empty());
+
+        // A project keeps its name, also if the window has a text like it.
+        let mut contents = contents;
+        contents.parts.last_mut().unwrap().name = "Start".to_owned();
+        crate::language::show_in(hub_core::prefs::Language::German);
+        let open = Some(open(Ok(contents)));
+        let clicks = ["Start", "Alle Sicherungen"];
+        let closed = run_with(Page::Backup, look(), open, &clicks);
+        assert_eq!(closed, [Action::CloseBackup]);
     }
 
     #[test]
