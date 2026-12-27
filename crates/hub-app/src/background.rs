@@ -13,6 +13,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::app::HubApp;
+use crate::language::tr;
 use crate::view::Action;
 
 /// Command-line argument for the hub without a window.
@@ -112,9 +113,9 @@ impl Symbol {
     fn show(picture: &[u8]) -> anyhow::Result<Self> {
         let picture = eframe::icon_data::from_png_bytes(picture)?;
         let icon = Icon::from_rgba(picture.rgba, picture.width, picture.height)?;
-        let open = MenuItem::new("Open Creative Hub", true, None);
-        let look = MenuItem::new("Look for new builds", true, None);
-        let quit = MenuItem::new("Quit", true, None);
+        let open = MenuItem::new(tr("Open Creative Hub"), true, None);
+        let look = MenuItem::new(tr("Look for new builds"), true, None);
+        let quit = MenuItem::new(tr("Quit"), true, None);
         let menu = Menu::new();
         menu.append_items(&[&open, &look, &quit])?;
         let icon = TrayIconBuilder::new()

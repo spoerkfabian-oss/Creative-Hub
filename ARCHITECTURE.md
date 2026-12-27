@@ -24,6 +24,7 @@ crates/
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ settings_view.rs # the settings page; pure drawing like view.rs
    ├─ background.rs # the hub without a window: symbol beside the clock, one at a time
+   ├─ language.rs    # English to German, when a text is shown
    ├─ projects_view.rs # the page with projects and collections; pure drawing
    ├─ guide.rs     # the guide: its text and pages
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
@@ -129,5 +130,10 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     other's changes. Which builds the user was told of is in the settings file (`told`).
 26. Starting with the computer: `~/.config/autostart/creative-hub.desktop`, or on Windows the value
     `CreativeHub` under `HKCU\...\CurrentVersion\Run`. Both off at first.
-27. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+27. The code writes every text in English, in background threads too. `language::tr` translates it
+    where it is drawn, from a table whose `{}` stand for anything (`"Newest: {}"`). An unknown
+    text stays English. Names and paths go through `plain_row`, not `row`. A new visible text needs
+    a line in the table, a new chapter of the guide a German one. Reports for Claude and what the
+    apps' releases say stay English.
+28. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

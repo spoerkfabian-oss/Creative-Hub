@@ -10,6 +10,8 @@ use egui::{
 };
 use hub_core::prefs::{Accent, Mode, Prefs};
 
+use crate::language::tr;
+
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
 
@@ -198,7 +200,7 @@ pub fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
             state.weak_bg_fill = fill.lerp_to_gamma(text_color, change);
             state.fg_stroke.color = text_color;
         }
-        ui.add_enabled(enabled, Button::new(text))
+        ui.add_enabled(enabled, Button::new(tr(text)))
     })
     .inner
 }

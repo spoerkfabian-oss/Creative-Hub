@@ -10,6 +10,7 @@ use hub_core::prefs::{Accent, CheckEvery, Choice, Prefs};
 
 use crate::computer::Computer;
 use crate::job::Stage;
+use crate::language::tr;
 use crate::look;
 use crate::view::{job_ui, Action, AppCard, JobView};
 
@@ -182,7 +183,7 @@ pub fn settings_ui(ui: &mut Ui, shown: Shown<'_>) -> Vec<Action> {
             Layout::top_down_justified(Align::Min),
             |ui| {
                 for page in Page::ALL {
-                    let button = Button::selectable(page == shown.page, page.name());
+                    let button = Button::selectable(page == shown.page, tr(page.name()));
                     if ui.add(button).clicked() {
                         actions.push(Action::OpenSettings(page));
                     }
@@ -212,6 +213,11 @@ pub fn settings_ui(ui: &mut Ui, shown: Shown<'_>) -> Vec<Action> {
 /// One setting: what it is and does on the left, its controls on the right. `add` places them
 /// from right to left.
 pub fn row(ui: &mut Ui, title: &str, text: &str, add: impl FnOnce(&mut Ui)) {
+    plain_row(ui, &tr(title), &tr(text), add);
+}
+
+/// The same for names and paths, which are never translated.
+pub fn plain_row(ui: &mut Ui, title: &str, text: &str, add: impl FnOnce(&mut Ui)) {
     look::area(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             let width = (ui.available_width() - CONTROLS).max(120.0);
@@ -251,7 +257,7 @@ fn switch(ui: &mut Ui, on: bool, name: &str) -> bool {
 /// A setting that is on or off.
 fn switch_row(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
     let mut clicked = false;
-    row(ui, title, text, |ui| clicked = switch(ui, on, title));
+    row(ui, title, text, |ui| clicked = switch(ui, on, &tr(title)));
     clicked
 }
 
@@ -260,7 +266,7 @@ fn segments<C: Choice>(ui: &mut Ui, chosen: C) -> Option<C> {
     let mut clicked = None;
     // The row is filled from the right.
     for choice in C::ALL.iter().rev() {
-        let button = Button::selectable(*choice == chosen, choice.label());
+        let button = Button::selectable(*choice == chosen, tr(choice.label()));
         if ui.add(button.frame_when_inactive(true)).clicked() {
             clicked = Some(*choice);
         }
@@ -272,13 +278,18 @@ fn segments<C: Choice>(ui: &mut Ui, chosen: C) -> Option<C> {
 fn button_row(ui: &mut Ui, title: &str, text: &str, enabled: bool, button: &str) -> bool {
     let mut clicked = false;
     row(ui, title, text, |ui| {
-        clicked = ui.add_enabled(enabled, Button::new(button)).clicked();
+        clicked = ui.add_enabled(enabled, Button::new(tr(button))).clicked();
     });
     clicked
 }
 
 fn general_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let prefs = shown.prefs;
+    row(ui, "Language", "The apps have their own", |ui| {
+        if let Some(language) = segments(ui, prefs.language) {
+            actions.push(Action::SetPrefs(Prefs { language, ..prefs }));
+        }
+    });
     let build = shown
         .build
         .map_or("Built by hand".to_owned(), |b| format!("Build {b}"));
@@ -317,9 +328,9 @@ fn updates_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let prefs = shown.prefs;
     let text = "While the hub is open; it always looks when it starts";
     row(ui, "Look for new builds", text, |ui| {
-        ui.menu_button(format!("{}…", prefs.check.label()), |ui| {
+        ui.menu_button(tr(&format!("{}…", prefs.check.label())), |ui| {
             for check in CheckEvery::ALL {
-                let button = Button::selectable(*check == prefs.check, check.label());
+                let button = Button::selectable(*check == prefs.check, tr(check.label()));
                 if ui.add(button).clicked() {
                     actions.push(Action::SetPrefs(Prefs {
                         check: *check,
@@ -345,7 +356,7 @@ fn updates_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         }
     }
     if none {
-        ui.weak("No installed app can be updated by itself");
+        ui.weak(tr("No installed app can be updated by itself"));
     }
 }
 
@@ -389,8 +400,8 @@ fn appearance_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
 /// A square in the colour of `accent`; whether it was clicked.
 fn color_ui(ui: &mut Ui, accent: Accent, chosen: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-    let name = accent.label();
-    response.widget_info(|| WidgetInfo::selected(egui::Role::RadioButton, true, chosen, name));
+    let name = tr(accent.label());
+    response.widget_info(|| WidgetInfo::selected(egui::Role::RadioButton, true, chosen, &name));
     let painter = ui.painter();
     painter.rect_filled(rect.shrink(3.0), 0.0, look::sample(accent));
     if chosen || response.hovered() || response.has_focus() {
@@ -406,7 +417,7 @@ fn color_ui(ui: &mut Ui, accent: Accent, chosen: bool) -> bool {
 
 fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let Some(backups) = shown.backups else {
-        ui.weak("Looking…");
+        ui.weak(tr("Looking…"));
         return;
     };
     let job = shown
@@ -440,11 +451,11 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         None => "Choose one first, best on another drive".to_owned(),
     };
     row(ui, "Folder for backups", &text, |ui| {
-        let choose = Button::new("Choose…");
+        let choose = Button::new(tr("Choose…"));
         if ui.add_enabled(!shown.busy, choose).clicked() {
             actions.push(Action::ChooseBackupFolder);
         }
-        if ready && ui.button("Open").clicked() {
+        if ready && ui.button(tr("Open")).clicked() {
             actions.push(Action::OpenBackupFolder);
         }
     });
@@ -467,11 +478,11 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     });
     heading(ui, "Backups:");
     if backups.found.is_empty() {
-        ui.weak("None yet");
+        ui.weak(tr("None yet"));
     }
     for backup in &backups.found {
         let what = backup.app.map_or("Everything", |app| owner(Some(app)));
-        let text = format!("{what}, {}", size_text(backup.size));
+        let text = format!("{}, {}", tr(what), size_text(backup.size));
         if button_row(ui, &ago(backups.now, backup.created), &text, true, "Show…") {
             actions.push(Action::ShowBackup(backup.file.clone()));
         }
@@ -483,9 +494,9 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         };
         let path = item.root.display().to_string();
         let own = item.app.is_none();
-        let title = format!("{}: {}", owner(item.app), item.name);
-        row(ui, &title, &path, |ui| {
-            if own && ui.button("Leave out").clicked() {
+        let title = format!("{}: {}", tr(owner(item.app)), item.name);
+        plain_row(ui, &title, &path, |ui| {
+            if own && ui.button(tr("Leave out")).clicked() {
                 actions.push(Action::ForgetBackupFolder(item.root.clone()));
             }
         });
@@ -514,7 +525,7 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
 /// A small heading between rows.
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
-    ui.weak(text);
+    ui.weak(tr(text));
     ui.add_space(4.0);
 }
 
@@ -528,7 +539,7 @@ fn parts_ui(ui: &mut Ui, open: &OpenBackup, shown: Shown<'_>, actions: &mut Vec<
     let contents = match &open.contents {
         Ok(contents) => contents,
         Err(e) => {
-            ui.label(e);
+            ui.label(tr(e));
             return;
         }
     };
@@ -560,13 +571,13 @@ fn parts_ui(ui: &mut Ui, open: &OpenBackup, shown: Shown<'_>, actions: &mut Vec<
 
 fn storage_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let Some(space) = shown.space else {
-        ui.weak("Counting…");
+        ui.weak(tr("Counting…"));
         return;
     };
     let text = "Left over from downloads, and what the apps wrote about problems";
     row(ui, "The hub's own files", text, |ui| {
         let enabled = space.downloads > 0 && !shown.busy;
-        if ui.add_enabled(enabled, Button::new("Delete")).clicked() {
+        if ui.add_enabled(enabled, Button::new(tr("Delete"))).clicked() {
             actions.push(Action::DeleteDownloads);
         }
         ui.label(size_text(space.downloads));

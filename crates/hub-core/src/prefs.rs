@@ -96,6 +96,16 @@ impl TextSize {
 }
 
 choice!(
+    /// The window's language.
+    Language, English {
+        /// English.
+        English = "en", "English";
+        /// German.
+        German = "de", "Deutsch";
+    }
+);
+
+choice!(
     /// How the apps are shown.
     Layout, List {
         /// One below the other, with all details.
@@ -157,6 +167,8 @@ impl Keep {
 /// The user's choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
+    /// The window's language.
+    pub language: Language,
     /// Dark or light.
     pub mode: Mode,
     /// The colour of what stands out.
@@ -186,6 +198,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            language: Language::default(),
             mode: Mode::default(),
             accent: Accent::default(),
             text: TextSize::default(),
@@ -208,6 +221,7 @@ impl Prefs {
         let default = Prefs::default();
         let yes = |key: &str, default: bool| file[key].as_bool().unwrap_or(default);
         Prefs {
+            language: choice(file, "language").unwrap_or_default(),
             // Hubs before build 12 knew only dark and light.
             mode: choice(file, "look").unwrap_or(match file["light"] == true {
                 true => Mode::Light,
@@ -230,6 +244,7 @@ impl Prefs {
     /// Writes them into the settings file.
     pub(crate) fn write(&self, file: &mut Map<String, Value>) {
         for (key, value) in [
+            ("language", json!(self.language.key())),
             ("light", json!(self.mode == Mode::Light)),
             ("look", json!(self.mode.key())),
             ("accent", json!(self.accent.key())),
@@ -268,6 +283,7 @@ mod tests {
 
     #[test]
     fn every_answer_is_found_again() {
+        all_different::<Language>();
         all_different::<Mode>();
         all_different::<Accent>();
         all_different::<TextSize>();
@@ -279,6 +295,7 @@ mod tests {
     #[test]
     fn choices_survive_and_nonsense_counts_as_not_chosen() {
         let prefs = Prefs {
+            language: Language::German,
             mode: Mode::System,
             accent: Accent::Red,
             text: TextSize::Large,

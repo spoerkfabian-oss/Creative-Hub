@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::{Env, InstallKind, Installed};
-use hub_core::prefs::{Layout, Prefs};
+use hub_core::prefs::{Language, Layout, Prefs};
 use hub_core::projects::Project;
 use hub_core::release::{Asset, Release};
 use hub_core::source::FetchError;
@@ -12,6 +12,7 @@ use hub_core::status::{compare, pick_asset, Status};
 
 use crate::icons;
 use crate::job::{JobError, Stage};
+use crate::language::{shown, tr};
 use crate::look;
 use crate::settings_view::Page;
 use crate::window_bar;
@@ -22,8 +23,14 @@ const MORE: &str = "•••";
 /// Height of the window's top row.
 pub const TOP_ROW: f32 = 34.0;
 
-/// Width of the top row from which it has room for everything.
-const WIDE: f32 = 560.0;
+/// Widths of the top row from which it has room for the guide's button, and for the hub's name
+/// too, in this language.
+fn wide(language: Language) -> (f32, f32) {
+    match language {
+        Language::English => (560.0, 560.0),
+        Language::German => (480.0, 600.0),
+    }
+}
 
 /// Width and height of an app's icon.
 const ICON_SIZE: f32 = 44.0;
@@ -376,14 +383,15 @@ pub fn header_ui(
             Place::Guide(_) => "Guide",
             Place::Settings(_) => "Settings",
         };
-        let wide = ui.available_width() >= WIDE;
+        let (guide, name) = wide(shown());
+        let width = ui.available_width();
         // On the left: a double-click must not hit "Update all", which appears on the right.
         if place != Place::Apps && look::main_button(ui, true, "Back").clicked() {
             actions.push(Action::GoBack);
         }
         // Beside all buttons there is no room for the name in a narrow window.
-        if wide || place != Place::Apps {
-            let title = egui::RichText::new(title).heading();
+        if width >= name || place != Place::Apps {
+            let title = egui::RichText::new(tr(title)).heading();
             ui.add(egui::Label::new(title).selectable(false));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -398,19 +406,19 @@ pub fn header_ui(
             // A second check while the first still runs would only cost GitHub requests.
             let busy = jobs.running.is_some() || cards.iter().any(|c| c.latest.is_none());
             if ui
-                .add_enabled(!busy, egui::Button::new("Refresh"))
+                .add_enabled(!busy, egui::Button::new(tr("Refresh")))
                 .clicked()
             {
                 actions.push(Action::Refresh);
             }
-            if ui.button("Settings").clicked() {
+            if ui.button(tr("Settings")).clicked() {
                 actions.push(Action::OpenSettings(Page::General));
             }
-            if ui.button("Projects").clicked() {
+            if ui.button(tr("Projects")).clicked() {
                 actions.push(Action::OpenProjects);
             }
             // The settings page leads there too.
-            if wide && ui.button("Guide").clicked() {
+            if width >= guide && ui.button(tr("Guide")).clicked() {
                 actions.push(Action::OpenGuide(0));
             }
         });
@@ -451,7 +459,7 @@ pub fn hub_ui(
             if !heading.is_empty() {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.weak(heading);
+                    ui.weak(tr(heading));
                     if heading == "Available" {
                         let count = cards.iter().filter(|c| c.can_install(env)).count();
                         choice_ui(ui, count, jobs, &mut actions);
@@ -485,12 +493,12 @@ fn choice_ui(ui: &mut egui::Ui, count: usize, jobs: Jobs<'_>, actions: &mut Vec<
             if look::main_button(ui, !busy && !chosen.is_empty(), &text).clicked() {
                 actions.push(Action::InstallChosen);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 actions.push(Action::StopChoosing);
             }
         }
         None if count > 1 => {
-            let button = egui::Button::new("Install several…");
+            let button = egui::Button::new(tr("Install several…"));
             if ui.add_enabled(!busy, button).clicked() {
                 actions.push(Action::ChooseApps);
             }
@@ -529,9 +537,9 @@ pub fn hub_update_ui(
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     if let Some(ready) = waits_for_restart(own, build) {
-        ui.label(format!(
+        ui.label(tr(&format!(
             "Creative Hub build {ready} is installed: close this window and start it again"
-        ));
+        )));
     }
     // The program that still runs from the last update must end before the next one.
     let outdated =
@@ -539,9 +547,9 @@ pub fn hub_update_ui(
     ui.horizontal(|ui| {
         let newest = own.release().and_then(|r| r.version.build);
         if let (Some(newest), true) = (newest, outdated) {
-            ui.label(format!(
+            ui.label(tr(&format!(
                 "Creative Hub build {newest} is out (you have build {build})"
-            ));
+            )));
         }
         match jobs.running {
             // A backup of everything is shown on its own page.
@@ -552,9 +560,9 @@ pub fn hub_update_ui(
             Some(job) if job.id == own.info.id => job_ui(ui, job, &mut actions),
             running if outdated => {
                 if !own.can_update(env) {
-                    ui.weak("Installed by hand – update it yourself");
+                    ui.weak(tr("Installed by hand – update it yourself"));
                 } else if look::main_button(ui, running.is_none(), "Update the hub")
-                    .on_hover_text("Creative Hub closes and starts again")
+                    .on_hover_text(tr("Creative Hub closes and starts again"))
                     .clicked()
                 {
                     actions.push(Action::Update(own.info.id));
@@ -567,7 +575,7 @@ pub fn hub_update_ui(
         news_ui(ui, own);
     }
     if let Some(message) = &own.message {
-        ui.colored_label(ui.visuals().warn_fg_color, message);
+        ui.colored_label(ui.visuals().warn_fg_color, tr(message));
     }
     actions
 }
@@ -644,8 +652,8 @@ fn tile_ui(
             // What does not fit is shown under the mouse.
             let line =
                 |ui: &mut egui::Ui, text: egui::RichText| ui.add(egui::Label::new(text).truncate());
-            line(ui, egui::RichText::new(card.info.description).weak());
-            line(ui, installed_text(card.installed.as_ref()).into());
+            line(ui, egui::RichText::new(tr(card.info.description)).weak());
+            line(ui, tr(&installed_text(card.installed.as_ref())).into());
             if let Some(job) = own_job {
                 job_ui(ui, job, actions);
                 return;
@@ -655,9 +663,9 @@ fn tile_ui(
                 ui,
                 match card.status() {
                     Some(status @ (Status::UpToDate | Status::UpdateAvailable | Status::Ahead)) => {
-                        status_text(status).into()
+                        tr(status_text(status)).into()
                     }
-                    _ => newest.into(),
+                    _ => tr(&newest).into(),
                 },
             );
             if card.can_update(env) || card.can_install(env) {
@@ -665,13 +673,13 @@ fn tile_ui(
                     if card.can_update(env) {
                         news_ui(ui, card);
                     }
-                    ui.weak(card.info.hint.unwrap_or_default());
+                    ui.weak(tr(card.info.hint.unwrap_or_default()));
                 });
             }
             ui.horizontal_wrapped(|ui| match jobs.chosen {
                 _ if waiting => {
-                    ui.label("Waiting…");
-                    if ui.button("Cancel").clicked() {
+                    ui.label(tr("Waiting…"));
+                    if ui.button(tr("Cancel")).clicked() {
                         actions.push(Action::Cancel(id));
                     }
                 }
@@ -694,7 +702,7 @@ fn icon_ui(ui: &mut egui::Ui, id: AppId) {
 /// The tick for installing several apps.
 fn choose_ui(ui: &mut egui::Ui, id: AppId, chosen: &[AppId], actions: &mut Vec<Action>) {
     let mut ticked = chosen.contains(&id);
-    if ui.checkbox(&mut ticked, "Install").changed() {
+    if ui.checkbox(&mut ticked, tr("Install")).changed() {
         actions.push(Action::Choose(id));
     }
 }
@@ -755,26 +763,26 @@ fn card_text_ui(
             });
         }
     });
-    ui.weak(card.info.description);
+    ui.weak(tr(card.info.description));
     ui.horizontal(|ui| {
-        ui.label(installed_text(card.installed.as_ref()));
+        ui.label(tr(&installed_text(card.installed.as_ref())));
         ui.separator();
-        ui.label(latest_text(card.latest.as_ref()));
+        ui.label(tr(&latest_text(card.latest.as_ref())));
         if let Some(status) = card.status() {
             ui.separator();
-            ui.label(status_text(status));
+            ui.label(tr(status_text(status)));
         }
         // A folder chosen by hand is only updated with a click.
         if card.auto && card.can_go_back() {
             ui.separator();
-            ui.weak("Updates by itself");
+            ui.weak(tr("Updates by itself"));
         }
     });
     if remove {
-        ui.label(format!(
+        ui.label(tr(&format!(
             "Remove {} from this computer? Your own files stay.",
             card.info.name
-        ));
+        )));
         let yes = ("Yes, remove it", Action::ConfirmRemove(id));
         ui.horizontal(|ui| question_ui(ui, id, busy, yes, "Keep it", actions));
         return;
@@ -788,11 +796,11 @@ fn card_text_ui(
         return;
     }
     if let Some(dir) = replace {
-        ui.label(format!(
+        ui.label(tr(&format!(
             "You chose this folder yourself: {}. The update replaces the program files in \
                  it. Do not update a program you built yourself.",
             dir.display()
-        ));
+        )));
         let yes = ("Replace the files", Action::ConfirmUpdate(id));
         ui.horizontal(|ui| question_ui(ui, id, busy, yes, "Do not update", actions));
         return;
@@ -801,18 +809,18 @@ fn card_text_ui(
         ui.horizontal(|ui| job_ui(ui, job, actions));
     } else if waiting {
         ui.horizontal(|ui| {
-            ui.label("Waiting for its turn…");
-            if ui.button("Cancel").clicked() {
+            ui.label(tr("Waiting for its turn…"));
+            if ui.button(tr("Cancel")).clicked() {
                 actions.push(Action::Cancel(id));
             }
         });
     }
     if let (Some(program), true) = (&card.closing, free) {
         ui.horizontal(|ui| {
-            ui.label(format!(
+            ui.label(tr(&format!(
                 "Goes on as soon as you close {program}; keep Creative Hub open"
-            ));
-            if ui.button("Cancel").clicked() {
+            )));
+            if ui.button(tr("Cancel")).clicked() {
                 actions.push(Action::Cancel(id));
             }
         });
@@ -822,13 +830,13 @@ fn card_text_ui(
     }
     let offered = card.can_install(env) || card.can_update(env);
     if let (Some(hint), true) = (card.info.hint, offered) {
-        ui.weak(hint);
+        ui.weak(tr(hint));
     }
     if let Some(message) = &card.message {
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(ui.visuals().warn_fg_color, message);
+            ui.colored_label(ui.visuals().warn_fg_color, tr(message));
             // Nothing to report about what the user stopped.
-            if *message != JobError::Cancelled.to_string() && ui.button("Report…").clicked() {
+            if *message != JobError::Cancelled.to_string() && ui.button(tr("Report…")).clicked() {
                 actions.push(Action::ShowReport(id));
             }
         });
@@ -840,7 +848,7 @@ fn report_ui(ui: &mut egui::Ui, card: &AppCard, actions: &mut Vec<Action>) {
     let id = card.info.id;
     match &card.report {
         Some(text) => {
-            ui.label("Copy this and paste it into the chat with Claude:");
+            ui.label(tr("Copy this and paste it into the chat with Claude:"));
             egui::ScrollArea::vertical()
                 .id_salt("report")
                 .max_height(180.0)
@@ -854,7 +862,7 @@ fn report_ui(ui: &mut egui::Ui, card: &AppCard, actions: &mut Vec<Action>) {
         if look::main_button(ui, card.report.is_some(), "Copy").clicked() {
             actions.push(Action::CopyReport(id));
         }
-        if ui.button("Close").clicked() {
+        if ui.button(tr("Close")).clicked() {
             actions.push(Action::Decline(id));
         }
     });
@@ -867,26 +875,28 @@ fn older_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &
     if card.builds.is_none() {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Looking for older builds…");
+            ui.label(tr("Looking for older builds…"));
         });
     } else if older.is_empty() {
-        ui.label("No older build is offered");
+        ui.label(tr("No older build is offered"));
     } else {
-        ui.label("Go back to which build? \"Update all\" then waits for the next new one.");
+        ui.label(tr(
+            "Go back to which build? \"Update all\" then waits for the next new one.",
+        ));
     }
     for release in older {
         let Some(build) = release.version.build else {
             continue;
         };
         ui.horizontal(|ui| {
-            let button = egui::Button::new(format!("Install build {build}"));
+            let button = egui::Button::new(tr(&format!("Install build {build}")));
             if ui.add_enabled(!busy, button).clicked() {
                 actions.push(Action::InstallOlder(id, build));
             }
             ui.weak(release.notes.lines().next().unwrap_or_default());
         });
     }
-    if ui.button("Close").clicked() {
+    if ui.button(tr("Close")).clicked() {
         actions.push(Action::Decline(id));
     }
 }
@@ -894,7 +904,7 @@ fn older_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &
 /// What is new in the newest release and in those the user missed, if they say so.
 fn news_ui(ui: &mut egui::Ui, card: &AppCard) {
     for release in card.changes().iter().filter(|r| !r.notes.is_empty()) {
-        ui.label(format!("New in {}:", release.version.label()));
+        ui.label(tr(&format!("New in {}:", release.version.label())));
         ui.weak(&release.notes);
     }
 }
@@ -909,10 +919,13 @@ fn question_ui(
     no: &str,
     actions: &mut Vec<Action>,
 ) {
-    if ui.add_enabled(!busy, egui::Button::new(yes.0)).clicked() {
+    if ui
+        .add_enabled(!busy, egui::Button::new(tr(yes.0)))
+        .clicked()
+    {
         actions.push(yes.1);
     }
-    if ui.button(no).clicked() {
+    if ui.button(tr(no)).clicked() {
         actions.push(Action::Decline(id));
     }
 }
@@ -933,30 +946,30 @@ pub fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
             };
             ui.add(
                 egui::ProgressBar::new(part)
-                    .text(text)
+                    .text(tr(&text))
                     .desired_width(ui.available_width().min(300.0))
                     .corner_radius(0)
                     .fill(look::progress(ui)),
             );
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 actions.push(Action::Cancel(job.id));
             }
         }
         Stage::Installing => {
             ui.spinner();
-            ui.label(if job.prompt {
+            ui.label(tr(if job.prompt {
                 "Installing… the system may ask for your permission"
             } else {
                 "Installing…"
-            });
+            }));
         }
         Stage::Removing => {
             ui.spinner();
-            ui.label("Removing… the system may ask for your permission");
+            ui.label(tr("Removing… the system may ask for your permission"));
         }
         Stage::Restoring => {
             ui.spinner();
-            ui.label("Bringing back…");
+            ui.label(tr("Bringing back…"));
         }
     }
 }
@@ -965,7 +978,7 @@ pub fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
 fn more_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Action>) {
     ui.menu_button(MORE, |ui| menu_ui(ui, card, busy, actions))
         .response
-        .on_hover_text("More");
+        .on_hover_text(tr("More"));
 }
 
 /// The buttons of a card without a job beside the menu; `busy`: another app is being installed.
@@ -982,7 +995,7 @@ fn main_buttons_ui(
     };
     let main = match installed {
         Installed::Installed { .. } => {
-            if ui.button("Start").clicked() {
+            if ui.button(tr("Start")).clicked() {
                 actions.push(Action::Start(id));
             }
             card.can_update(env)
@@ -1000,14 +1013,14 @@ fn main_buttons_ui(
     }
     match installed {
         Installed::Installed { kind, .. } if card.wants_update() => {
-            ui.weak(if *kind == InstallKind::Unmanaged {
+            ui.weak(tr(if *kind == InstallKind::Unmanaged {
                 "Installed by hand – update it yourself"
             } else {
                 "No download for this system"
-            });
+            }));
         }
         Installed::NotInstalled if card.release().is_some() => {
-            ui.weak("No download for this system");
+            ui.weak(tr("No download for this system"));
         }
         _ => {}
     }
@@ -1042,7 +1055,11 @@ fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
         (card.can_remove(), !busy, "Remove…", Action::Remove(id)),
     ];
     for (shown, enabled, text, action) in entries {
-        if shown && ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
+        if shown
+            && ui
+                .add_enabled(enabled, egui::Button::new(tr(text)))
+                .clicked()
+        {
             actions.push(action);
         }
     }

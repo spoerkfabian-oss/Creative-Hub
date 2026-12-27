@@ -93,3 +93,4 @@
 - 2026-12-27: Review of the background, five findings fixed: every check looks at the computer first (a removed app came back as an automatic update), a new background waits for the old one that still installs, a backup of one app names that app, a settings file of a newer hub is never overwritten, no background beside a second window (`window.lock`).
 - 2026-12-27: Tiles (`Layout`), list stays the default. A tile has a fixed height; what is new and hints are shown under the mouse, and a card with a question or a problem takes the whole width as in the list.
 - 2026-12-27: The owner did not want the other apps' sessions asked about "Send to Musiton" now; that idea waits.
+- 2026-12-27: German as a choice (agreed as "later"). The table was checked by letting all tests report texts without a translation; only names, paths and numbers were left. The system's own error texts come in the system's language.

@@ -8,6 +8,7 @@ pub mod github;
 pub mod guide;
 pub mod icons;
 pub mod job;
+pub mod language;
 pub mod look;
 pub mod projects_view;
 pub mod settings_view;

@@ -18,6 +18,7 @@ use hub_core::source::{FetchError, ReleaseSource};
 use crate::computer::Computer;
 use crate::guide::guide_ui;
 use crate::job::{Installer, JobError, Progress, Stage};
+use crate::language::{show_in, tr};
 use crate::look;
 use crate::projects_view::{projects_ui, Projects};
 use crate::settings_view::{settings_ui, Backups, OpenBackup, Page, Shown, Space};
@@ -251,6 +252,7 @@ impl HubApp {
     /// The same hub, but nobody sees its window.
     pub fn without_window(mut self) -> Self {
         self.hidden = true;
+        show_in(self.prefs().language);
         self
     }
 
@@ -288,7 +290,7 @@ impl HubApp {
         let new: Vec<_> = new.collect();
         match new.is_empty() {
             true => "Creative Hub".to_owned(),
-            false => format!("New: {}", new.join(", ")),
+            false => tr(&format!("New: {}", new.join(", "))),
         }
     }
 
@@ -831,7 +833,11 @@ impl HubApp {
         let attention = egui::UserAttentionType::Informational;
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(attention));
         let title = format!("New: {}", news.join(", "));
-        tell(self.services.installer.clone(), title, OPEN_THE_HUB);
+        tell(
+            self.services.installer.clone(),
+            tr(&title),
+            tr(OPEN_THE_HUB),
+        );
     }
 
     /// When to ask for new releases again, in seconds since `opened` (`None` = never).
@@ -1108,6 +1114,7 @@ impl HubApp {
     /// What has to go on even while the window is minimized: taking in results, which starts
     /// the next waiting update, looking for new builds, and guarding against closing.
     fn step(&mut self, ctx: &egui::Context) {
+        show_in(self.prefs().language);
         let now = self.opened.elapsed().as_secs_f64();
         self.check_again(now);
         if let Some(next) = self.next_check() {
@@ -1198,6 +1205,7 @@ impl eframe::App for HubApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        show_in(self.prefs().language);
         let ctx = ui.ctx().clone();
         if self.job.is_some() {
             ctx.request_repaint_after(PROGRESS_INTERVAL);
@@ -1205,7 +1213,7 @@ impl eframe::App for HubApp {
         if self.notice.is_some() || self.backup_result.is_some() {
             egui::Panel::bottom("notice").show(ui, |ui| {
                 for text in self.backup_result.iter().chain(&self.notice) {
-                    ui.label(text);
+                    ui.label(tr(text));
                 }
             });
         }

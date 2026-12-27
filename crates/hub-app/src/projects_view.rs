@@ -6,8 +6,9 @@ use hub_core::catalog::app as app_info;
 use hub_core::projects::{recent, Collection, Project, Used};
 
 use crate::computer::Computer;
+use crate::language::tr;
 use crate::look;
-use crate::settings_view::{ago, heading, row};
+use crate::settings_view::{ago, heading, plain_row, row};
 use crate::view::Action;
 
 /// The projects of all apps.
@@ -46,7 +47,7 @@ fn app_name(project: &Project) -> &'static str {
 pub fn projects_ui(ui: &mut Ui, projects: Option<&Projects>) -> Vec<Action> {
     let mut actions = Vec::new();
     let Some(projects) = projects else {
-        ui.weak("Looking…");
+        ui.weak(tr("Looking…"));
         return actions;
     };
     let area = egui::ScrollArea::vertical().auto_shrink(false);
@@ -61,9 +62,9 @@ pub fn projects_ui(ui: &mut Ui, projects: Option<&Projects>) -> Vec<Action> {
             new_collection_ui(ui, &mut actions);
             heading(ui, "Used last:");
             if projects.recent.is_empty() {
-                ui.weak(
+                ui.weak(tr(
                     "Projects of Ungine, Musiton and Knowlify appear here once you opened them",
-                );
+                ));
             }
             for used in &projects.recent {
                 recent_ui(ui, used, projects, &mut actions);
@@ -85,13 +86,13 @@ fn collection_ui(
         1 => "1 project".to_owned(),
         n => format!("{n} projects"),
     };
-    row(ui, name, &text, |ui| {
+    plain_row(ui, name, &tr(&text), |ui| {
         let some = collection.projects.iter().any(|p| !gone.contains(p));
         if look::main_button(ui, some, "Open all").clicked() {
             actions.push(Action::OpenCollection(name.clone()));
         }
         let hint = "Only the collection; your projects stay where they are";
-        if ui.button("Remove").on_hover_text(hint).clicked() {
+        if ui.button(tr("Remove")).on_hover_text(tr(hint)).clicked() {
             actions.push(Action::RemoveCollection(name.clone()));
         }
     });
@@ -102,11 +103,11 @@ fn collection_ui(
         } else {
             app_name(project).to_owned()
         };
-        row(ui, &project.name(), &text, |ui| {
-            if ui.add_enabled(!missing, Button::new("Open")).clicked() {
+        plain_row(ui, &project.name(), &tr(&text), |ui| {
+            if ui.add_enabled(!missing, Button::new(tr("Open"))).clicked() {
                 actions.push(Action::OpenProject(project.clone()));
             }
-            if ui.button("Take out").clicked() {
+            if ui.button(tr("Take out")).clicked() {
                 actions.push(Action::ChangeCollection(name.clone(), project.clone()));
             }
         });
@@ -119,9 +120,9 @@ fn new_collection_ui(ui: &mut Ui, actions: &mut Vec<Action>) {
     let mut name: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
     let text = "Keeps a game, its songs and its notes together";
     row(ui, "New collection", text, |ui| {
-        let create = ui.add_enabled(!name.trim().is_empty(), Button::new("Create"));
+        let create = ui.add_enabled(!name.trim().is_empty(), Button::new(tr("Create")));
         let field = egui::TextEdit::singleline(&mut name)
-            .hint_text("Name")
+            .hint_text(tr("Name"))
             .char_limit(60);
         let field = ui.add(field);
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -137,11 +138,11 @@ fn recent_ui(ui: &mut Ui, used: &Used, projects: &Projects, actions: &mut Vec<Ac
     let project = &used.project;
     let mut text = app_name(project).to_owned();
     if used.at > 0 {
-        text = format!("{text}, {}", ago(projects.now, used.at).to_lowercase());
+        text = format!("{text}, {}", tr(&ago(projects.now, used.at)).to_lowercase());
     }
     let text = format!("{text}\n{}", project.path.display());
-    row(ui, &project.name(), &text, |ui| {
-        if ui.button("Open").clicked() {
+    plain_row(ui, &project.name(), &text, |ui| {
+        if ui.button(tr("Open")).clicked() {
             actions.push(Action::OpenProject(project.clone()));
         }
         let mut free = projects.collections.iter();
@@ -149,7 +150,7 @@ fn recent_ui(ui: &mut Ui, used: &Used, projects: &Projects, actions: &mut Vec<Ac
         let Some(first) = free.next() else {
             return;
         };
-        ui.menu_button("Add to…", |ui| {
+        ui.menu_button(tr("Add to…"), |ui| {
             for collection in std::iter::once(first).chain(free) {
                 if ui.button(&collection.name).clicked() {
                     let name = collection.name.clone();
