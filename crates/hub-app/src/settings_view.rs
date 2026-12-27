@@ -602,6 +602,8 @@ mod tests {
             },
             Vec::new(),
         );
+        // Long paths take several lines, and only what is seen can be clicked.
+        harness.set_size(vec2(800.0, 3000.0));
         harness.run();
         for click in clicks {
             // A switch has the same name as the text beside it, which comes first.
