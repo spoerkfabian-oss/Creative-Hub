@@ -76,7 +76,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Recently used projects of all apps, opened in the right app (Ungine, Musiton and Knowlify already write a list that `hub_core::backup` reads)
 - [x] The apps as a list or as tiles, chosen under "Settings" > "Appearance"
 - [x] German, chosen under "Settings" > "General"; English stays the default
-- [ ] One look for the whole suite, chosen in the hub: the hub's part is done (`look`, `text` and `language` in its settings file); the apps have to agree and follow
+- One look for the whole suite: dropped by the owner on 2026-12-27; the names in the settings file stay fixed in case it comes back
 - [x] "Update automatically", chosen per app
 - [x] Project folders: a game, its songs and notes together, opened with one click
 - [x] Run in the background: start with the computer, sit beside the clock, report new builds without a window
