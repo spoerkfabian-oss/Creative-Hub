@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::{Env, InstallKind, Installed};
 use hub_core::prefs::Prefs;
+use hub_core::projects::Project;
 use hub_core::release::{Asset, Release};
 use hub_core::source::FetchError;
 use hub_core::status::{compare, pick_asset, Status};
@@ -20,6 +21,9 @@ const MORE: &str = "•••";
 
 /// Height of the window's top row.
 pub const TOP_ROW: f32 = 34.0;
+
+/// Width of the top row from which it has room for everything.
+const WIDE: f32 = 560.0;
 
 /// Width and height of an app's icon.
 const ICON_SIZE: f32 = 44.0;
@@ -73,8 +77,22 @@ pub enum Action {
     UpdateAll,
     /// Show this section of the settings page.
     OpenSettings(Page),
-    /// Go back from the settings page to the apps.
-    CloseSettings,
+    /// Show the projects of all apps.
+    OpenProjects,
+    /// Show this chapter of the guide.
+    OpenGuide(usize),
+    /// Go back to the apps.
+    GoBack,
+    /// Open this project in its app.
+    OpenProject(Project),
+    /// Open everything in the collection with this name.
+    OpenCollection(String),
+    /// Make an empty collection with this name.
+    NewCollection(String),
+    /// Remove the collection with this name, not its projects.
+    RemoveCollection(String),
+    /// Put the project into the collection with this name, or take it out.
+    ChangeCollection(String, Project),
     /// These are the user's choices now.
     SetPrefs(Prefs),
     /// Delete what is left of downloads.
@@ -95,8 +113,23 @@ pub enum Action {
     CloseBackup,
     /// Bring back the part with this folder of the backup that is shown (`None` = all).
     BringBack(Option<String>),
+    /// Install the apps of the backup that is shown.
+    InstallFromBackup,
     /// Copy the state of the hub and all apps.
     CopyOverview,
+}
+
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The apps.
+    Apps,
+    /// The projects of all apps.
+    Projects,
+    /// This chapter of the guide, counted from 0.
+    Guide(usize),
+    /// This section of the settings page.
+    Settings(Page),
 }
 
 /// What a card asks before anything happens.
@@ -312,15 +345,14 @@ pub struct Jobs<'a> {
 }
 
 /// Draws the window's top row; returns the actions the user triggered this frame.
-/// `system_frame`: the system draws the title bar and its buttons; `settings`: the settings page
-/// is open.
+/// `system_frame`: the system draws the title bar and its buttons; `place`: what the window shows.
 pub fn header_ui(
     ui: &mut egui::Ui,
     cards: &[AppCard],
     env: &Env,
     jobs: Jobs<'_>,
     system_frame: bool,
-    settings: bool,
+    place: Place,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let mut row = ui.max_rect();
@@ -334,14 +366,24 @@ pub fn header_ui(
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     ui.scope_builder(row, |ui| {
         // Not selectable: dragging the title moves the window.
-        let title = if settings { "Settings" } else { "Creative Hub" };
-        let title = egui::RichText::new(title).heading();
-        ui.add(egui::Label::new(title).selectable(false));
+        let title = match place {
+            Place::Apps => "Creative Hub",
+            Place::Projects => "Projects",
+            Place::Guide(_) => "Guide",
+            Place::Settings(_) => "Settings",
+        };
+        let wide = ui.available_width() >= WIDE;
+        // On the left: a double-click must not hit "Update all", which appears on the right.
+        if place != Place::Apps && look::main_button(ui, true, "Back").clicked() {
+            actions.push(Action::GoBack);
+        }
+        // Beside all buttons there is no room for the name in a narrow window.
+        if wide || place != Place::Apps {
+            let title = egui::RichText::new(title).heading();
+            ui.add(egui::Label::new(title).selectable(false));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if settings {
-                if look::main_button(ui, true, "Back").clicked() {
-                    actions.push(Action::CloseSettings);
-                }
+            if place != Place::Apps {
                 return;
             }
             if cards.iter().any(|c| c.in_update_all(env))
@@ -359,6 +401,13 @@ pub fn header_ui(
             }
             if ui.button("Settings").clicked() {
                 actions.push(Action::OpenSettings(Page::General));
+            }
+            if ui.button("Projects").clicked() {
+                actions.push(Action::OpenProjects);
+            }
+            // The settings page leads there too.
+            if wide && ui.button("Guide").clicked() {
+                actions.push(Action::OpenGuide(0));
             }
         });
     });
@@ -1018,7 +1067,7 @@ pub(crate) mod tests {
                     waiting,
                     chosen: None,
                 };
-                actions.extend(header_ui(ui, &cards, &env, jobs, false, false));
+                actions.extend(header_ui(ui, &cards, &env, jobs, false, Place::Apps));
                 actions.extend(hub_ui(ui, &cards, &env, jobs, true));
             },
             Vec::new(),

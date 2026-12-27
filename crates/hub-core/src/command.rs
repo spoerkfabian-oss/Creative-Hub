@@ -132,6 +132,57 @@ pub fn desktop_message(
     }
 }
 
+/// The registry key of the programs that Windows starts when the user logs in.
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+/// The hub's name there.
+const RUN_NAME: &str = "CreativeHub";
+
+/// Makes Windows start `program` with `arg` when the user logs in, or (`None`) no longer.
+pub fn windows_autostart(program: Option<(&Path, &str)>, system_root: &Path) -> CommandLine {
+    let mut args: Vec<OsString> = vec![];
+    match program {
+        Some((program, arg)) => {
+            let mut line = OsString::from("\"");
+            line.push(program);
+            line.push(format!("\" {arg}"));
+            args.extend(["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d"].map(Into::into));
+            args.push(line);
+        }
+        None => args.extend(["delete", RUN_KEY, "/v", RUN_NAME].map(Into::into)),
+    }
+    args.push("/f".into());
+    CommandLine {
+        program: system_root.join("System32").join("reg.exe"),
+        args,
+        raw_arg: None,
+        env: Vec::new(),
+    }
+}
+
+/// The file `~/.config/autostart/creative-hub.desktop`, with which Linux desktops start
+/// `program` with `arg` when the user logs in. `None` if the path cannot be written in it.
+pub fn linux_autostart(program: &Path, arg: &str) -> Option<String> {
+    let mut path = String::new();
+    for c in program.to_str()?.chars() {
+        match c {
+            '\n' | '\r' => return None,
+            // Read twice: as text of the file, then as a quoted argument.
+            '\\' => path.push_str(r"\\\\"),
+            '"' | '`' | '$' => {
+                path.push_str(r"\\");
+                path.push(c);
+            }
+            '%' => path.push_str("%%"),
+            c => path.push(c),
+        }
+    }
+    Some(format!(
+        "[Desktop Entry]\nType=Application\nName=Creative Hub\n\
+         Comment=Looks for new builds without a window\nExec=\"{path}\" {arg}\n\
+         Icon=creative-hub\nTerminal=false\n"
+    ))
+}
+
 /// Runs the Windows uninstaller `file` of the app in `dir` without questions. `_?=` makes it
 /// work in place, so that its end is the end of the removal; it then cannot delete itself.
 pub fn uninstall(kind: SetupKind, file: &Path, dir: &Path, system_root: &Path) -> CommandLine {
@@ -315,6 +366,26 @@ mod tests {
         // Windows shows the message only under the name the setup gave the hub.
         let setup = include_str!("../../hub-app/Cargo.toml");
         assert!(setup.contains(&format!("identifier = \"{WINDOWS_ID}\"")));
+    }
+
+    #[test]
+    fn starting_with_the_computer() {
+        let program = Path::new("C:/My Hub/creative-hub.exe");
+        let on = windows_autostart(Some((program, "--background")), Path::new("W"));
+        assert!(on.program.ends_with("reg.exe"));
+        let line: OsString = "\"C:/My Hub/creative-hub.exe\" --background".into();
+        assert_eq!(on.args[0], "add");
+        assert!(on.args.contains(&line));
+        assert_eq!(on.args.last().unwrap(), "/f");
+        let off = windows_autostart(None, Path::new("W"));
+        assert_eq!(off.args[0], "delete");
+        assert_eq!(off.args[1..4], on.args[1..4]);
+
+        let entry = linux_autostart(Path::new("/opt/creative-hub/creative-hub"), "--x").unwrap();
+        assert!(entry.contains("\nExec=\"/opt/creative-hub/creative-hub\" --x\n"));
+        let odd = linux_autostart(Path::new("/a $b/100%\\"), "--x").unwrap();
+        assert!(odd.contains(r#"Exec="/a \\$b/100%%\\\\" --x"#), "{odd}");
+        assert_eq!(linux_autostart(Path::new("/a\nExec=b"), "--x"), None);
     }
 
     #[test]

@@ -1,30 +1,37 @@
 //! The hub window: holds the cards, takes in background results and executes actions.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hub_core::catalog::{catalog, AppId, Platform, HUB};
+use hub_core::catalog::{app, catalog, AppId, Platform, HUB};
 use hub_core::install::Installed;
 use hub_core::prefs::Prefs;
+use hub_core::projects::Project;
 use hub_core::release::Release;
+use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
+use crate::guide::guide_ui;
 use crate::job::{Installer, JobError, Progress, Stage};
 use crate::look;
+use crate::projects_view::{projects_ui, Projects};
 use crate::settings_view::{settings_ui, Backups, OpenBackup, Page, Shown, Space};
 use crate::view::{
     header_ui, hub_has_news, hub_ui, hub_update_ui, latest_text, Action, AppCard, JobView, Jobs,
-    Question,
+    Place, Question,
 };
 use crate::window_bar;
 use crate::worker::{
-    back_up, bring_back, check_releases, choose_backup_folder, count_space, forget_backup_folder,
-    install, list_builds, locate, look_closed, look_for_backups, open_backup, refresh, remove,
-    save_auto, save_prefs, start, tell, update_hub, write_overview, write_report, Decision,
-    FolderPicker, Msg, Reply, Wanted,
+    back_up, bring_back, change_collections, check_releases, choose_backup_folder, count_space,
+    forget_backup_folder, install, list_builds, locate, look_closed, look_for_backups,
+    look_for_projects, open_backup, refresh, remove, save_auto, save_prefs, save_told, start,
+    start_with_computer, tell, update_hub, write_overview, write_report, Decision, FolderPicker,
+    Msg, Reply, Wanted,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -85,6 +92,10 @@ pub struct HubApp {
     tried: HashMap<AppId, u64>,
     /// The updated hub has started; this one only closes.
     closing: bool,
+    /// There is no window: the user sees nothing but messages on the desktop.
+    hidden: bool,
+    /// What comes after the window; shared with the main program.
+    after: Arc<AtomicBool>,
     notice: Option<String>,
     /// When the window opened. egui's own clock stands still while it is minimized.
     opened: Instant,
@@ -96,8 +107,10 @@ pub struct HubApp {
     known: HashMap<AppId, u64>,
     /// The user's choices; shared with the thread that saves them.
     prefs: Arc<Mutex<Prefs>>,
-    /// The open section of the settings page (`None` = the apps are shown).
-    page: Option<Page>,
+    /// What the window shows.
+    place: Place,
+    /// The projects of all apps, once they are looked up.
+    projects: Option<Projects>,
     /// How much space things take, once it is counted.
     space: Option<Space>,
     /// The backups, once they are looked up.
@@ -182,6 +195,12 @@ impl HubApp {
         });
         let tried = tried.collect();
         let unanswered = services.computer.checked().count();
+        let known = {
+            let store = services.computer.store();
+            let all = services.computer.checked();
+            let told = all.filter_map(|app| Some((app.id, store.settings().told(app.id)?)));
+            told.collect()
+        };
         HubApp {
             cards,
             own: services
@@ -201,13 +220,16 @@ impl HubApp {
             listed: HashMap::new(),
             tried,
             closing: false,
+            hidden: false,
+            after: Arc::new(AtomicBool::new(true)),
             notice: None,
             opened: Instant::now(),
             last_check: 0.0,
             unanswered,
-            known: HashMap::new(),
+            known,
             prefs: Arc::new(Mutex::new(prefs)),
-            page: None,
+            place: Place::Apps,
+            projects: None,
             space: None,
             backups: None,
             open: None,
@@ -224,6 +246,50 @@ impl HubApp {
             done,
         });
         self
+    }
+
+    /// The same hub, but nobody sees its window.
+    pub fn without_window(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+
+    /// Whether the hub may go on in the background once the window is closed; ask the result then.
+    pub fn after_window(&self) -> impl Fn() -> bool {
+        let (after, prefs) = (self.after.clone(), self.prefs.clone());
+        move || {
+            let prefs = *prefs.lock().unwrap_or_else(PoisonError::into_inner);
+            prefs.background && after.load(Ordering::SeqCst)
+        }
+    }
+
+    /// What has to go on without a window.
+    pub fn step_without_window(&mut self) {
+        let ctx = self.reply.ctx.clone();
+        self.step(&ctx);
+    }
+
+    /// Starts nothing any more and stops downloads; `true` once nothing runs.
+    pub fn finish(&mut self) -> bool {
+        self.closing = true;
+        self.batch = None;
+        self.pending.clear();
+        if let Some((_, progress)) = &self.job {
+            progress.leave();
+        }
+        self.job.is_none()
+    }
+
+    /// The new builds in one line.
+    pub fn news_text(&self) -> String {
+        let env = &self.services.computer.env;
+        let all = self.cards.iter().chain(&self.own);
+        let new = all.filter_map(|c| Some(format!("{} build {}", c.info.name, c.new_build(env)?)));
+        let new: Vec<_> = new.collect();
+        match new.is_empty() {
+            true => "Creative Hub".to_owned(),
+            false => format!("New: {}", new.join(", ")),
+        }
     }
 
     /// The card of `id`; the hub has one too, drawn as a line at the top.
@@ -254,13 +320,26 @@ impl HubApp {
                     self.backups = Some(backups);
                     continue;
                 }
-                Msg::Parts(file, parts) => {
-                    self.open = Some(OpenBackup { file, parts });
+                Msg::Projects(projects) => {
+                    self.projects = Some(projects);
+                    continue;
+                }
+                Msg::Parts(file, contents) => {
+                    self.open = Some(OpenBackup { file, contents });
                     continue;
                 }
                 Msg::BackupDone(text) => {
                     self.job = None;
                     self.backup_result = Some(text);
+                    continue;
+                }
+                Msg::NoAutostart(on, text) => {
+                    let mut prefs = self.prefs.lock().unwrap_or_else(PoisonError::into_inner);
+                    prefs.autostart = !on;
+                    drop(prefs);
+                    save_prefs(self.services.computer.clone(), self.prefs.clone());
+                    let text = format!("Starting with the computer could not be changed: {text}");
+                    self.notice = Some(text);
                     continue;
                 }
                 Msg::Notice(text) => {
@@ -340,6 +419,8 @@ impl HubApp {
                     // Without a job nothing holds the window open.
                     self.job = None;
                     self.closing = true;
+                    // The new hub has a window already.
+                    self.after.store(false, Ordering::SeqCst);
                     let close = egui::ViewportCommand::Close;
                     self.reply.ctx.send_viewport_cmd(close);
                 }
@@ -474,7 +555,9 @@ impl HubApp {
             }
             Action::ConfirmRemove(id) => self.start_removal(id),
             Action::Cancel(id) => self.cancel(id),
-            Action::Start(id) => self.start_app(id),
+            Action::Start(id) => {
+                self.start_app(id, Vec::new());
+            }
             // A job must find the app where it was when it began.
             Action::Locate(_) if self.job.is_some() => {}
             Action::Locate(id) => {
@@ -541,17 +624,49 @@ impl HubApp {
             Action::InstallChosen => self.install_chosen(),
             Action::StopChoosing => self.chosen = None,
             Action::OpenSettings(page) => {
-                if page == Page::Storage && self.page != Some(page) {
+                if page == Page::Storage && self.place != Place::Settings(page) {
                     self.space = None;
                     count_space(self.services.computer.clone(), false, self.reply.clone());
                 }
-                if page == Page::Backup && self.page != Some(page) {
+                if page == Page::Backup && self.place != Place::Settings(page) {
                     self.open = None;
                     look_for_backups(self.services.computer.clone(), self.reply.clone());
                 }
-                self.page = Some(page);
+                self.place = Place::Settings(page);
             }
-            Action::CloseSettings => self.page = None,
+            Action::OpenProjects => {
+                look_for_projects(self.services.computer.clone(), self.reply.clone());
+                self.place = Place::Projects;
+            }
+            Action::OpenGuide(chapter) => self.place = Place::Guide(chapter),
+            Action::GoBack => self.place = Place::Apps,
+            Action::OpenProject(project) => self.open_projects(&[project]),
+            Action::OpenCollection(name) => {
+                let Some(projects) = &self.projects else {
+                    return;
+                };
+                let found = projects.collections.iter().find(|c| c.name == name);
+                let mut wanted = found.map_or_else(Vec::new, |c| c.projects.clone());
+                wanted.retain(|p| !projects.gone.contains(p));
+                self.open_projects(&wanted);
+            }
+            Action::NewCollection(name) => {
+                self.change_collections(move |s| s.add_collection(&name));
+            }
+            Action::RemoveCollection(name) => {
+                self.change_collections(move |s| s.remove_collection(&name));
+            }
+            Action::ChangeCollection(name, project) => {
+                self.change_collections(move |s| s.change_collection(&name, project));
+            }
+            Action::InstallFromBackup => {
+                if let Some(Ok(contents)) = self.open.as_ref().map(|o| &o.contents) {
+                    self.chosen = Some(contents.apps.clone());
+                    // The cards show how it goes.
+                    self.place = Place::Apps;
+                    self.install_chosen();
+                }
+            }
             Action::SetPrefs(prefs) => self.set_prefs(prefs),
             Action::DeleteDownloads if self.job.is_some() => {}
             Action::DeleteDownloads => {
@@ -618,12 +733,12 @@ impl HubApp {
     fn bring_back(&mut self, folder: Option<&str>) {
         let Some(OpenBackup {
             file,
-            parts: Ok(parts),
+            contents: Ok(contents),
         }) = self.open.clone()
         else {
             return;
         };
-        let wanted = parts.into_iter();
+        let wanted = contents.parts.into_iter();
         let wanted = wanted.filter(|p| folder.is_none_or(|f| p.folder == f));
         let wanted: Vec<_> = wanted.collect();
         if let Some(progress) = self.start_backup(Progress::restoring()) {
@@ -648,6 +763,12 @@ impl HubApp {
         if before.system_frame != prefs.system_frame {
             let command = egui::ViewportCommand::Decorations(prefs.system_frame);
             self.reply.ctx.send_viewport_cmd(command);
+        }
+        if before.autostart != prefs.autostart {
+            let services = self.services.clone();
+            let program = services.computer.hub.as_ref().map(|h| h.program.clone());
+            let reply = self.reply.clone();
+            start_with_computer(services.installer, program, prefs.autostart, reply);
         }
         save_prefs(self.services.computer.clone(), self.prefs.clone());
     }
@@ -680,6 +801,7 @@ impl HubApp {
         }
         let env = &self.services.computer.env;
         let mut news = Vec::new();
+        let mut builds = Vec::new();
         for card in self.cards.iter().chain(&self.own) {
             let id = card.info.id;
             let Some(build) = card.new_build(env) else {
@@ -695,9 +817,14 @@ impl HubApp {
             }
             if self.known.insert(id, build) != Some(build) {
                 news.push(format!("{} build {build}", card.info.name));
+                builds.push((id, build));
             }
         }
-        let in_front = ctx.input(|i| i.raw.focused && i.raw.viewport().minimized != Some(true));
+        if !builds.is_empty() {
+            save_told(self.services.computer.clone(), builds);
+        }
+        let seen = |i: &egui::InputState| i.raw.focused && i.raw.viewport().minimized != Some(true);
+        let in_front = !self.hidden && ctx.input(seen);
         if news.is_empty() || in_front || !self.prefs().messages {
             return;
         }
@@ -921,19 +1048,42 @@ impl HubApp {
         remove(services.installer, services.computer, info, reply);
     }
 
-    /// Starts the installed app `id`.
-    fn start_app(&mut self, id: AppId) {
+    /// Opens `projects` in their apps, and says which apps are missing.
+    fn open_projects(&mut self, projects: &[Project]) {
+        self.notice = None;
+        let mut missing = Vec::new();
+        for project in projects {
+            let name = app(project.app).map_or("", |a| a.name);
+            if !self.start_app(project.app, project.args()) && !missing.contains(&name) {
+                missing.push(name);
+            }
+        }
+        if !missing.is_empty() {
+            let text = format!("Please install first: {}", missing.join(", "));
+            self.notice = Some(text);
+        }
+    }
+
+    /// Changes the user's collections of projects.
+    fn change_collections(&self, change: impl FnOnce(&mut Settings) + Send + 'static) {
+        change_collections(self.services.computer.clone(), change, self.reply.clone());
+    }
+
+    /// Starts the app `id` with `args`; `false` if it is not installed.
+    fn start_app(&mut self, id: AppId, args: Vec<OsString>) -> bool {
         let platform = self.services.computer.env.platform;
         let (services, reply) = (self.services.clone(), self.reply.clone());
         let Some(card) = self.card(id) else {
-            return;
+            return false;
         };
         if let Some(Installed::Installed { dir, .. }) = &card.installed {
             let program = dir.join(card.info.program(platform));
             card.message = None;
             let (installer, computer) = (services.installer, services.computer);
-            start(installer, computer, card.info, program, reply);
+            start(installer, computer, card.info, program, args, reply);
+            return true;
         }
+        false
     }
 
     /// What the cards show about running and waiting installs.
@@ -981,7 +1131,7 @@ impl HubApp {
             batch.waiting.clear();
         }
         if let Some((_, progress)) = &self.job {
-            progress.cancel();
+            progress.leave();
             if !matches!(progress.stage(), Stage::Downloading | Stage::Saving) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.notice = Some(NOT_NOW.to_owned());
@@ -1067,7 +1217,7 @@ impl eframe::App for HubApp {
                 let jobs = self.jobs();
                 let env = &self.services.computer.env;
                 let frame = prefs.system_frame;
-                header_ui(ui, &self.cards, env, jobs, frame, self.page.is_some())
+                header_ui(ui, &self.cards, env, jobs, frame, self.place)
             })
             .inner;
         if let (Some(own), Some(hub)) = (&self.own, &self.services.computer.hub) {
@@ -1085,13 +1235,14 @@ impl eframe::App for HubApp {
             .show(ui, |ui| {
                 let jobs = self.jobs();
                 let computer = &self.services.computer;
-                match self.page {
-                    Some(page) => settings_ui(
+                match self.place {
+                    Place::Settings(page) => settings_ui(
                         ui,
                         Shown {
                             page,
                             prefs,
                             cards: &self.cards,
+                            env: &computer.env,
                             build: computer.hub.as_ref().map(|h| h.build),
                             space: self.space.as_ref(),
                             busy: jobs.running.is_some(),
@@ -1100,7 +1251,9 @@ impl eframe::App for HubApp {
                             open: self.open.as_ref(),
                         },
                     ),
-                    None => hub_ui(ui, &self.cards, &computer.env, jobs, prefs.available),
+                    Place::Projects => projects_ui(ui, self.projects.as_ref()),
+                    Place::Guide(chapter) => guide_ui(ui, chapter),
+                    Place::Apps => hub_ui(ui, &self.cards, &computer.env, jobs, prefs.available),
                 }
             })
             .inner;
@@ -1117,6 +1270,9 @@ impl eframe::App for HubApp {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use hub_core::backup::Contents;
     use hub_core::catalog::AppInfo;
     use hub_core::install::InstallKind;
     use hub_core::prefs::{CheckEvery, Mode};
@@ -1165,7 +1321,12 @@ mod tests {
             Err(std::io::Error::other("no"))
         }
 
-        fn run_app(&self, program: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+        fn run_app(
+            &self,
+            program: &Path,
+            _: &[OsString],
+            _: Option<&Path>,
+        ) -> std::io::Result<bool> {
             self.start(program).map(|()| false)
         }
 
@@ -1175,6 +1336,10 @@ mod tests {
 
         fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
             true
+        }
+
+        fn start_with_computer(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
         }
 
         fn tell(&self, _: &str, _: &str) {}
@@ -1202,7 +1367,12 @@ mod tests {
             Ok(())
         }
 
-        fn run_app(&self, program: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+        fn run_app(
+            &self,
+            program: &Path,
+            _: &[OsString],
+            _: Option<&Path>,
+        ) -> std::io::Result<bool> {
             self.start(program).map(|()| false)
         }
 
@@ -1212,6 +1382,10 @@ mod tests {
 
         fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
             true
+        }
+
+        fn start_with_computer(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
         }
 
         fn tell(&self, _: &str, _: &str) {}
@@ -1239,7 +1413,12 @@ mod tests {
             Ok(())
         }
 
-        fn run_app(&self, program: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+        fn run_app(
+            &self,
+            program: &Path,
+            _: &[OsString],
+            _: Option<&Path>,
+        ) -> std::io::Result<bool> {
             self.start(program).map(|()| false)
         }
 
@@ -1249,6 +1428,10 @@ mod tests {
 
         fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
             true
+        }
+
+        fn start_with_computer(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
         }
 
         fn tell(&self, title: &str, _: &str) {
@@ -1514,6 +1697,25 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_app_does_not_come_back_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.cards[0].auto = true;
+        // Nothing is installed on this computer any more, although the card still says so.
+        let next = app.next_check().unwrap();
+        app.check_again(next);
+        let source = crate::view::tests::release(Some(43), None);
+        let id = AppId::Musiton;
+        while app.unanswered > 0 {
+            take_next(&mut app);
+        }
+        assert_eq!(app.cards[0].installed, Some(Installed::NotInstalled));
+        app.cards[0].latest = Some(Ok(source));
+        app.update_by_itself();
+        assert!(app.job.is_none() && !app.tried.contains_key(&id));
+    }
+
+    #[test]
     fn a_cancelled_update_does_not_start_by_itself() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
@@ -1571,7 +1773,7 @@ mod tests {
             fn start(&self, _: &Path) -> std::io::Result<()> {
                 Ok(())
             }
-            fn run_app(&self, _: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+            fn run_app(&self, _: &Path, _: &[OsString], _: Option<&Path>) -> std::io::Result<bool> {
                 Ok(true)
             }
             fn system_name(&self) -> String {
@@ -1580,6 +1782,10 @@ mod tests {
             fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
                 true
             }
+            fn start_with_computer(&self, _: &Path, _: bool) -> std::io::Result<()> {
+                Ok(())
+            }
+
             fn tell(&self, _: &str, _: &str) {}
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -1703,7 +1909,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app(&tmp);
         app.execute(Action::OpenSettings(Page::Storage));
-        assert_eq!(app.page, Some(Page::Storage));
+        assert_eq!(app.place, Place::Settings(Page::Storage));
         take_next(&mut app);
         assert_eq!(app.space.as_ref().map(|s| s.downloads), Some(0));
         app.execute(Action::DeleteDownloads);
@@ -1713,8 +1919,206 @@ mod tests {
         app.execute(Action::CopyOverview);
         take_next(&mut app);
         assert_eq!(app.notice.as_deref(), Some(COPIED));
-        app.execute(Action::CloseSettings);
-        assert!(app.page.is_none());
+        app.execute(Action::GoBack);
+        assert_eq!(app.place, Place::Apps);
+    }
+
+    /// Hands on what is started, and with what.
+    struct Starts(mpsc::Sender<(PathBuf, Vec<OsString>)>);
+
+    impl Installer for Starts {
+        fn install(
+            &self,
+            _: &Computer,
+            _: &'static AppInfo,
+            _: &Release,
+            _: &Progress,
+        ) -> Result<(), JobError> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &Computer, _: &'static AppInfo) -> Result<(), JobError> {
+            Ok(())
+        }
+
+        fn start(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn run_app(
+            &self,
+            program: &Path,
+            args: &[OsString],
+            _: Option<&Path>,
+        ) -> std::io::Result<bool> {
+            self.0.send((program.to_owned(), args.to_vec())).unwrap();
+            Ok(true)
+        }
+
+        fn system_name(&self) -> String {
+            "Test OS".to_owned()
+        }
+
+        fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
+            true
+        }
+
+        fn start_with_computer(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn tell(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn without_a_window_news_are_told_once_for_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, told) = mpsc::channel();
+        let new = |tx: &mpsc::Sender<String>| {
+            let mut app = app(&tmp).without_window();
+            app.services.installer = Arc::new(Teller(tx.clone()));
+            app
+        };
+        let mut first = new(&tx);
+        first.step_without_window();
+        assert_eq!(told.recv().unwrap(), "New: Musiton build 42");
+        assert_eq!(first.news_text(), "New: Musiton build 42");
+        // Saved by a thread of its own.
+        let computer = first.services.computer.clone();
+        while computer.store().settings().told(AppId::Musiton).is_none() {
+            std::thread::yield_now();
+        }
+        let mut second = new(&tx);
+        assert_eq!(second.known.get(&AppId::Musiton), Some(&42));
+        second.step_without_window();
+        assert!(told.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_background_ends_only_after_the_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp).without_window();
+        assert!(app.finish());
+        app.closing = false;
+        let progress = Arc::new(Progress::default());
+        progress.begin_install(false).unwrap();
+        app.job = Some((AppId::Musiton, progress));
+        assert!(!app.finish());
+        app.reply
+            .tx
+            .send(Msg::JobDone(AppId::Musiton, Ok(())))
+            .unwrap();
+        app.step_without_window();
+        assert!(app.finish());
+        assert!(app.job.is_none(), "nothing new was started");
+    }
+
+    #[test]
+    fn a_download_stopped_by_closing_is_tried_again() {
+        let progress = Progress::default();
+        progress.leave();
+        assert!(progress.check().is_err() && progress.leaving());
+    }
+
+    #[test]
+    fn the_background_follows_only_if_wanted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.own = Some(AppCard::checking(&HUB));
+        let after = app.after_window();
+        assert!(!after());
+        app.set_prefs(Prefs {
+            background: true,
+            ..Prefs::default()
+        });
+        assert!(after());
+        app.reply.tx.send(Msg::HubUpdated).unwrap();
+        app.drain();
+        assert!(!after(), "the new hub has a window");
+    }
+
+    #[test]
+    fn a_hub_built_by_hand_does_not_start_with_the_computer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.set_prefs(Prefs {
+            autostart: true,
+            ..Prefs::default()
+        });
+        take_next(&mut app);
+        assert!(!app.prefs().autostart);
+        assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn a_collection_opens_its_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let root = tmp.path().join("demo");
+        let demo = crate::demo::prepare(&root).unwrap();
+        let computer = Computer::new(demo, None, root.join("settings.json"))
+            .with_user(crate::demo::user_dirs(&root), || 1_000_000_000);
+        app.services.computer = Arc::new(computer);
+        let (tx, started) = mpsc::channel();
+        app.services.installer = Arc::new(Starts(tx));
+        app.execute(Action::OpenProjects);
+        take_next(&mut app);
+        let recent = app.projects.clone().unwrap().recent;
+        assert_eq!(recent.len(), 2);
+        let of = |id| recent.iter().find(|u| u.project.app == id).unwrap();
+        let song = of(AppId::Musiton).project.clone();
+        let game = of(AppId::Ungine).project.clone();
+
+        app.execute(Action::NewCollection("Maze".to_owned()));
+        take_next(&mut app);
+        for project in [&song, &game] {
+            app.execute(Action::ChangeCollection("Maze".to_owned(), project.clone()));
+            take_next(&mut app);
+        }
+        app.execute(Action::OpenCollection("Maze".to_owned()));
+        let (program, args) = started.recv().unwrap();
+        assert!(program.ends_with(APP.exe_windows));
+        assert_eq!(args, song.args());
+        // There is no card for Ungine here.
+        assert_eq!(app.notice.as_deref(), Some("Please install first: Ungine"));
+
+        // What is gone is not opened.
+        std::fs::remove_file(&song.path).unwrap();
+        app.execute(Action::OpenProjects);
+        take_next(&mut app);
+        assert_eq!(
+            app.projects.as_ref().unwrap().gone,
+            std::slice::from_ref(&song)
+        );
+        app.execute(Action::OpenCollection("Maze".to_owned()));
+        assert!(started.try_recv().is_err());
+        app.execute(Action::RemoveCollection("Maze".to_owned()));
+        take_next(&mut app);
+        assert!(app.projects.unwrap().collections.is_empty());
+    }
+
+    #[test]
+    fn the_apps_of_a_backup_are_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        app.services.installer = Arc::new(Works);
+        app.cards[0].installed = Some(Installed::NotInstalled);
+        app.execute(Action::InstallFromBackup);
+        assert!(app.job.is_none(), "no backup is shown");
+        let contents = Contents {
+            apps: vec![AppId::Musiton, AppId::Ungine],
+            ..Contents::default()
+        };
+        app.open = Some(OpenBackup {
+            file: "x.zip".into(),
+            contents: Ok(contents),
+        });
+        app.place = Place::Settings(Page::Backup);
+        app.execute(Action::InstallFromBackup);
+        assert_eq!(app.place, Place::Apps);
+        assert_eq!(app.job_view().map(|j| j.id), Some(AppId::Musiton));
+        finish(&mut app);
+        assert_eq!(app.notice.as_deref(), Some("1 app installed"));
     }
 
     #[test]
@@ -1791,6 +2195,8 @@ mod tests {
         let found = hub_core::backup::list(&folder);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].app, Some(AppId::Musiton));
+        let contents = hub_core::backup::contents(&found[0].file).unwrap();
+        assert_eq!(contents.apps, [AppId::Musiton]);
         // The next one lacks the song: the card says so.
         std::fs::remove_file(&found[0].file).unwrap();
         std::fs::remove_dir_all(root.join("Home/Music")).unwrap();

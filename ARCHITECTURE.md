@@ -12,6 +12,7 @@ crates/
 │  ├─ settings.rs  # chosen folders and installed builds, one JSON file
 │  ├─ prefs.rs     # the user's choices on the settings page
 │  ├─ backup.rs    # where the apps keep settings and projects; writing and bringing back backups
+│  ├─ projects.rs  # projects the apps remember, collections of them, how an app opens one
 │  ├─ report.rs    # problem reports and the state of the hub as text
 │  ├─ package.rs   # private download folder, address and SHA-256 check, unpacking
 │  ├─ swap.rs      # replaces the files of a portable copy, all or none
@@ -22,6 +23,9 @@ crates/
    ├─ app.rs       # HubApp (eframe::App): holds the cards, drains the channel, execute(Action)
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ settings_view.rs # the settings page; pure drawing like view.rs
+   ├─ background.rs # the hub without a window: symbol beside the clock, one at a time
+   ├─ projects_view.rs # the page with projects and collections; pure drawing
+   ├─ guide.rs     # the guide: its text and pages
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
    ├─ job.rs       # one install or update from download to result; System and Installer traits
    ├─ look.rs      # colours, shapes and font of the suite, dark and light
@@ -111,5 +115,19 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 22. A backup of everything is a job of the hub itself (`AppId::Hub`, `Stage::Saving` or `Restoring`),
     so nothing is installed at the same time. "Back up an app before its update" runs in the
     worker right before the install, once the app is closed; if it fails, nothing is updated.
-23. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
+23. Projects come from the lists that Ungine, Musiton and Knowlify write themselves; the hub never
+    changes those lists. An app opens a project from its command line: Ungine and Musiton
+    `<file>`, Knowlify `--vault <folder>`. A collection (`collections` in the settings file) only
+    remembers places, and its projects go into every backup.
+24. `backup.json` also names the installed apps (`apps`). "Install" on the page of a backup installs
+    those that this computer lacks, exactly like "Install several…".
+25. `--background` runs the same `HubApp` without a window (`step_without_window`), with a symbol
+    from `tray-icon` (Linux over D-Bus with `ksni`, no GTK). It holds `background.lock` in the
+    settings folder. A window that opens writes `background.stop` and waits up to 3 seconds; the
+    background finishes an install, stops a download and ends. A closed window starts it again if
+    that is switched on. `Store::change` reads the file again first, so two hubs never undo each
+    other's changes. Which builds the user was told of is in the settings file (`told`).
+26. Starting with the computer: `~/.config/autostart/creative-hub.desktop`, or on Windows the value
+    `CreativeHub` under `HKCU\...\CurrentVersion\Run`. Both off at first.
+27. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

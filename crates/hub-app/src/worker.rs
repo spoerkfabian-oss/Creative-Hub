@@ -1,19 +1,22 @@
 //! Background work: checks, installs, starting apps and choosing folders, off the UI thread.
 //! Every result goes back over a channel, and `ctx` is asked to repaint.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc::Sender, Arc, Mutex, PoisonError};
 
-use hub_core::backup::{contents, restore, BackupError, Kind, Part};
+use hub_core::backup::{contents, restore, BackupError, Contents, Kind, Part};
 use hub_core::catalog::{app as app_info, AppId, AppInfo, HUB};
 use hub_core::install::Installed;
 use hub_core::prefs::Prefs;
 use hub_core::release::Release;
 use hub_core::report::{overview, report, Facts};
+use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
 use crate::job::{Installer, JobError, Progress, Stage};
+use crate::projects_view::Projects;
 use crate::settings_view::{part_name, size_text, Backups, Space};
 
 /// A result from the background.
@@ -33,6 +36,8 @@ pub enum Msg {
     Report(AppId, String),
     /// How much space things take.
     Space(Space),
+    /// Starting with the computer could not be switched on (or off), and why.
+    NoAutostart(bool, String),
     /// What the window says at its lower edge.
     Notice(String),
     /// The state of the hub and all apps, ready to copy.
@@ -40,7 +45,9 @@ pub enum Msg {
     /// What there is to back up, and the backups made so far.
     Backups(Backups),
     /// What is in the backup with this file, or why it cannot be read.
-    Parts(PathBuf, Result<Vec<Part>, String>),
+    Parts(PathBuf, Result<Contents, String>),
+    /// The projects of all apps.
+    Projects(Projects),
     /// Backing up or bringing back ended; what the window says about it.
     BackupDone(String),
     /// The hub was updated and starts again: this window has to close.
@@ -95,11 +102,13 @@ pub fn refresh(source: Arc<dyn ReleaseSource>, computer: Arc<Computer>, reply: R
     });
 }
 
-/// Asks only for the newest releases, while the cards stay as they are.
-pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Computer, reply: Reply) {
+/// Checks every app again, while the cards stay as they are. Looks at the computer first: an app
+/// that was removed meanwhile must not come back as an automatic update.
+pub fn check_releases(source: Arc<dyn ReleaseSource>, computer: &Arc<Computer>, reply: Reply) {
     for app in computer.checked() {
-        let (source, reply) = (source.clone(), reply.clone());
+        let (source, computer, reply) = (source.clone(), computer.clone(), reply.clone());
         std::thread::spawn(move || {
+            reply.send(Msg::Local(app.id, computer.detect(app)));
             reply.send(Msg::Latest(app.id, source.latest(app.repo)));
         });
     }
@@ -145,7 +154,7 @@ pub fn install(
         }
         // A failed download is worth another try after the next start; asking for the password
         // again is not.
-        let stopped = matches!(result, Err(JobError::Cancelled))
+        let stopped = (matches!(result, Err(JobError::Cancelled)) && !progress.leaving())
             || (result.is_err() && progress.stage() == Stage::Installing);
         if let (true, None, Some(build)) = (stopped, decision.skip, release.version.build) {
             // Not saved means only that an automatic update tries it again after the next start.
@@ -386,6 +395,38 @@ pub fn save_prefs(computer: Arc<Computer>, prefs: Arc<Mutex<Prefs>>) {
     });
 }
 
+/// Remembers which new builds the user knows of.
+pub fn save_told(computer: Arc<Computer>, builds: Vec<(AppId, u64)>) {
+    std::thread::spawn(move || {
+        // Not saved means only that the user is told again.
+        let _ = computer.store().change(|s| {
+            for (id, build) in builds {
+                s.tell(id, build);
+            }
+        });
+    });
+}
+
+/// Makes the system start the hub, `program`, with the computer, or no longer.
+pub fn start_with_computer(
+    installer: Arc<dyn Installer>,
+    program: Option<PathBuf>,
+    on: bool,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let done = match program {
+            Some(program) => installer
+                .start_with_computer(&program, on)
+                .map_err(|e| e.to_string()),
+            None => Err("this hub was built by hand".to_owned()),
+        };
+        if let Err(e) = done {
+            reply.send(Msg::NoAutostart(on, e));
+        }
+    });
+}
+
 /// Counts how much space the apps and the hub's own files take; `delete`: deletes the hub's own
 /// files first.
 pub fn count_space(computer: Arc<Computer>, delete: bool, reply: Reply) {
@@ -418,17 +459,38 @@ pub fn save_auto(computer: Arc<Computer>, id: AppId) {
     });
 }
 
-/// Starts the program file `program` of `app` and reports if it ends with an error.
+/// Looks for the projects of all apps.
+pub fn look_for_projects(computer: Arc<Computer>, reply: Reply) {
+    std::thread::spawn(move || reply.send(Msg::Projects(Projects::look(&computer))));
+}
+
+/// Changes the user's collections of projects and remembers them.
+pub fn change_collections(
+    computer: Arc<Computer>,
+    change: impl FnOnce(&mut Settings) + Send + 'static,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let saved = computer.store().change(change);
+        reply.send(Msg::Projects(Projects::look(&computer)));
+        if let Err(e) = saved {
+            reply.send(Msg::Notice(format!("The change could not be saved: {e}")));
+        }
+    });
+}
+
+/// Starts the program file `program` of `app` with `args` and reports if it ends with an error.
 pub fn start(
     installer: Arc<dyn Installer>,
     computer: Arc<Computer>,
     app: &'static AppInfo,
     program: PathBuf,
+    args: Vec<OsString>,
     reply: Reply,
 ) {
     std::thread::spawn(move || {
         let output = computer.output_file(app.id);
-        let problem = match installer.run_app(&program, output.as_deref()) {
+        let problem = match installer.run_app(&program, &args, output.as_deref()) {
             Ok(true) => return,
             Ok(false) => format!("{} ended with an error", app.name),
             Err(e) => format!("The app could not be started: {e}"),
@@ -575,12 +637,17 @@ mod tests {
     }
 
     #[test]
-    fn a_release_check_leaves_the_local_status_alone() {
+    fn a_release_check_looks_at_the_computer_first() {
         let tmp = tempfile::tempdir().unwrap();
         let source = Arc::new(Recorder::default());
         let msgs = messages(|reply| check_releases(source, &computer(tmp.path()), reply));
-        assert_eq!(msgs.len(), catalog().len());
-        assert!(msgs.iter().all(|m| matches!(m, Msg::Latest(_, Ok(_)))));
+        assert_eq!(msgs.len(), 2 * catalog().len());
+        for app in catalog() {
+            let of =
+                |m: &&Msg| matches!(m, Msg::Local(id, _) | Msg::Latest(id, _) if *id == app.id);
+            let both: Vec<_> = msgs.iter().filter(of).collect();
+            assert!(matches!(both[..], [Msg::Local(..), Msg::Latest(..)]));
+        }
     }
 
     #[test]

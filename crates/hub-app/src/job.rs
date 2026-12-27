@@ -1,5 +1,6 @@
 //! Installing, updating or removing one app: download, check, install, look at the result.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
@@ -59,6 +60,8 @@ pub struct Progress {
     state: AtomicU8,
     /// Backing up, not downloading.
     saving: AtomicBool,
+    /// The hub closes.
+    leaving: AtomicBool,
     /// The job needs the user's answer to a system prompt.
     prompt: AtomicBool,
 }
@@ -125,6 +128,17 @@ impl Progress {
                 .compare_exchange(DOWNLOADING, CANCELLED, Ordering::SeqCst, Ordering::SeqCst);
     }
 
+    /// Asks the job to stop because the hub closes, not because the user does not want it.
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
+
+    /// Whether the hub closes.
+    pub fn leaving(&self) -> bool {
+        self.leaving.load(Ordering::SeqCst)
+    }
+
     /// An error if the user cancelled.
     pub fn check(&self) -> Result<(), JobError> {
         if self.state.load(Ordering::SeqCst) == CANCELLED {
@@ -176,11 +190,18 @@ pub trait Installer: Send + Sync {
     fn closed(&self, computer: &Computer, app: &AppInfo) -> bool;
     /// Starts the program file `program`.
     fn start(&self, program: &Path) -> std::io::Result<()>;
-    /// Starts the program file `program` and waits until it ends; whether it ended without an
-    /// error. What it writes about problems goes into the file `output`.
-    fn run_app(&self, program: &Path, output: Option<&Path>) -> std::io::Result<bool>;
+    /// Starts the program file `program` with `args` and waits until it ends; whether it ended
+    /// without an error. What it writes about problems goes into the file `output`.
+    fn run_app(
+        &self,
+        program: &Path,
+        args: &[OsString],
+        output: Option<&Path>,
+    ) -> std::io::Result<bool>;
     /// Name and version of the system, for problem reports.
     fn system_name(&self) -> String;
+    /// Starts the hub's own program without a window when the user logs in, or no longer.
+    fn start_with_computer(&self, program: &Path, on: bool) -> std::io::Result<()>;
     /// Shows a message on the desktop, if the system can.
     fn tell(&self, title: &str, text: &str);
 }

@@ -56,6 +56,11 @@ pub struct Computer {
     store: Mutex<Store>,
 }
 
+/// The folder with the hub's settings (`None` if the home folder is unknown).
+pub fn settings_folder() -> Option<PathBuf> {
+    Some(default_file()?.parent()?.to_path_buf())
+}
+
 /// The time of the real clock.
 pub fn real_time() -> u64 {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -199,8 +204,13 @@ impl Computer {
 
     /// What a backup of `app`, or of everything, would hold.
     pub fn backup_plan(&self, app: Option<AppId>) -> Plan {
-        let extra = self.store().settings().backup_extra().to_vec();
-        backup::plan(&self.dirs, app, &extra)
+        let (extra, collected) = {
+            let store = self.store();
+            let all = store.settings().collections().iter();
+            let collected: Vec<_> = all.flat_map(|c| c.projects.clone()).collect();
+            (store.settings().backup_extra().to_vec(), collected)
+        };
+        backup::plan(&self.dirs, app, &extra, &collected)
     }
 
     /// Backs up `app`, or everything, into the chosen folder and deletes the oldest backups.
@@ -219,7 +229,11 @@ impl Computer {
             progress.set(done, all);
             progress.check().is_ok()
         };
-        let plan = self.backup_plan(app);
+        let mut plan = self.backup_plan(app);
+        let mut apps: Vec<_> = catalog().iter().collect();
+        apps.retain(|a| app.is_none_or(|id| id == a.id));
+        apps.retain(|a| self.detect(a) != Installed::NotInstalled);
+        plan.apps = apps.iter().map(|a| a.id).collect();
         let made = backup::create(&plan, &folder, app, hub, (self.now)(), &watch)?;
         // One backup too many does no harm; the next one tries again.
         let _ = backup::remove_old(&folder, app, keep, &made.file);

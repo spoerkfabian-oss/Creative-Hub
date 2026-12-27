@@ -1,6 +1,7 @@
 //! `--demo`: a fixed fake Windows computer with a few made-up installs, so the window shows
 //! every kind of card without network and without touching real installs.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -81,7 +82,7 @@ impl Installer for DemoInstaller {
         Err(io::Error::other("this is only the demo"))
     }
 
-    fn run_app(&self, program: &Path, _output: Option<&Path>) -> io::Result<bool> {
+    fn run_app(&self, program: &Path, _: &[OsString], _: Option<&Path>) -> io::Result<bool> {
         self.start(program).map(|()| true)
     }
 
@@ -91,6 +92,10 @@ impl Installer for DemoInstaller {
 
     fn closed(&self, _computer: &Computer, _app: &AppInfo) -> bool {
         true
+    }
+
+    fn start_with_computer(&self, _: &Path, _: bool) -> io::Result<()> {
+        Ok(())
     }
 
     fn tell(&self, _title: &str, _text: &str) {}
@@ -244,7 +249,7 @@ mod tests {
         assert!(demo
             .join("ProgramFiles/Ungine/bin/UngineEditor.exe")
             .is_file());
-        let plan = hub_core::backup::plan(&user_dirs(&demo), None, &[]);
+        let plan = hub_core::backup::plan(&user_dirs(&demo), None, &[], &[]);
         assert_eq!((plan.items.len(), plan.missing.len()), (4, 0));
         // Running it twice starts from a clean tree.
         assert_eq!(prepare(&demo).unwrap(), env);

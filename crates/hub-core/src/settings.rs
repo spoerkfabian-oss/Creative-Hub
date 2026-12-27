@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::catalog::{catalog, AppId, Platform};
 use crate::install::{Fingerprint, Record};
 use crate::prefs::Prefs;
+use crate::projects::{Collection, Project, WITH_PROJECTS};
 
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
@@ -26,11 +27,39 @@ pub struct Settings {
     auto: BTreeSet<&'static str>,
     /// Builds whose install the user stopped or that could not be installed.
     stopped: BTreeMap<&'static str, u64>,
+    /// Newest builds the user was told of or saw in the window.
+    told: BTreeMap<&'static str, u64>,
     prefs: Prefs,
     /// Where backups go.
     backup_folder: Option<PathBuf>,
     /// The user's own folders that are backed up too.
     backup_extra: Vec<PathBuf>,
+    collections: Vec<Collection>,
+}
+
+/// The collections in the settings file; what is damaged is left out.
+fn read_collections(value: &Value) -> Vec<Collection> {
+    let project = |value: &Value| {
+        let key = value["app"].as_str()?;
+        let app = WITH_PROJECTS.iter().find(|a| a.key() == key)?;
+        let path = PathBuf::from(value["path"].as_str()?);
+        path.is_absolute().then_some(Project { app: *app, path })
+    };
+    let mut all: Vec<Collection> = Vec::new();
+    for value in value.as_array().into_iter().flatten() {
+        let Some(name) = value["name"].as_str() else {
+            continue;
+        };
+        if all.iter().any(|c| c.name == name) {
+            continue;
+        }
+        let projects = value["projects"].as_array().into_iter().flatten();
+        all.push(Collection {
+            name: name.to_owned(),
+            projects: projects.filter_map(project).collect(),
+        });
+    }
+    all
 }
 
 impl Settings {
@@ -107,6 +136,16 @@ impl Settings {
         self.stopped.insert(id.key(), build);
     }
 
+    /// The newest build of `id` that the user was told of.
+    pub fn told(&self, id: AppId) -> Option<u64> {
+        self.told.get(id.key()).copied()
+    }
+
+    /// Remembers that the user knows of `build` of `id`.
+    pub fn tell(&mut self, id: AppId, build: u64) {
+        self.told.insert(id.key(), build);
+    }
+
     /// The user's choices on the settings page.
     pub fn prefs(&self) -> Prefs {
         self.prefs
@@ -144,6 +183,40 @@ impl Settings {
         self.backup_extra.retain(|f| f != folder);
     }
 
+    /// The user's collections of projects.
+    pub fn collections(&self) -> &[Collection] {
+        &self.collections
+    }
+
+    /// Adds an empty collection, unless there is one with this name.
+    pub fn add_collection(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() && !self.collections.iter().any(|c| c.name == name) {
+            self.collections.push(Collection {
+                name: name.to_owned(),
+                projects: Vec::new(),
+            });
+        }
+    }
+
+    /// Removes a collection; its projects stay where they are.
+    pub fn remove_collection(&mut self, name: &str) {
+        self.collections.retain(|c| c.name != name);
+    }
+
+    /// Puts `project` into the collection `name`, or takes it out if it is in there.
+    pub fn change_collection(&mut self, name: &str, project: Project) {
+        let mut all = self.collections.iter_mut();
+        if let Some(collection) = all.find(|c| c.name == name) {
+            match collection.projects.iter().position(|p| *p == project) {
+                Some(at) => {
+                    collection.projects.remove(at);
+                }
+                None => collection.projects.push(project),
+            }
+        }
+    }
+
     /// Reads the file's text; entries that make no sense are left out.
     fn parse(text: &str) -> Result<Self, Unreadable> {
         let value: Value = serde_json::from_str(text).map_err(|_| Unreadable::Damaged)?;
@@ -154,6 +227,7 @@ impl Settings {
         }
         let mut settings = Settings {
             prefs: Prefs::parse(&value),
+            collections: read_collections(&value["collections"]),
             backup_folder: value["backup"]["folder"].as_str().map(PathBuf::from),
             ..Settings::default()
         };
@@ -174,6 +248,9 @@ impl Settings {
             }
             if let Some(build) = app["skipped"].as_u64() {
                 settings.skip(id, build);
+            }
+            if let Some(build) = app["told"].as_u64() {
+                settings.tell(id, build);
             }
             if let Some(build) = app["stopped"].as_u64() {
                 settings.stop(id, build);
@@ -214,6 +291,9 @@ impl Settings {
             if let Some(build) = self.skipped(id) {
                 app.insert("skipped".to_owned(), json!(build));
             }
+            if let Some(build) = self.told(id) {
+                app.insert("told".to_owned(), json!(build));
+            }
             if let Some(build) = self.stopped(id) {
                 app.insert("stopped".to_owned(), json!(build));
             }
@@ -225,6 +305,16 @@ impl Settings {
         file.insert("version".to_owned(), json!(VERSION));
         file.insert("apps".to_owned(), Value::Object(apps));
         self.prefs.write(&mut file);
+        let mut collections = Vec::new();
+        for collection in &self.collections {
+            let mut projects = Vec::new();
+            for project in &collection.projects {
+                let path = project.path.to_str()?;
+                projects.push(json!({ "app": project.app.key(), "path": path }));
+            }
+            collections.push(json!({ "name": collection.name, "projects": projects }));
+        }
+        file.insert("collections".to_owned(), json!(collections));
         let mut backup = serde_json::Map::new();
         if let Some(folder) = self.backup_folder() {
             backup.insert("folder".to_owned(), json!(folder.to_str()?));
@@ -250,6 +340,8 @@ pub struct Store {
     settings: Settings,
     /// The file must not be overwritten: a newer hub wrote it, or it could not be read.
     locked: bool,
+    /// The last change could not be saved: the file does not have it.
+    unsaved: bool,
 }
 
 impl Store {
@@ -270,6 +362,7 @@ impl Store {
             file,
             settings,
             locked,
+            unsaved: false,
         }
     }
 
@@ -278,9 +371,26 @@ impl Store {
         &self.settings
     }
 
-    /// Changes the settings and saves them. They hold for this run even if saving fails.
+    /// Changes the settings and saves them. They hold for this run even if saving fails. What
+    /// another hub saved meanwhile (one in the background, or a second window) stays.
     pub fn change(&mut self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+        if !self.locked && !self.unsaved {
+            // Damaged: what this hub knows is better. Gone: it is written anew.
+            match std::fs::read(&self.file).map(|b| Settings::parse(&String::from_utf8_lossy(&b))) {
+                Ok(Ok(saved)) => self.settings = saved,
+                // The hub was updated while this one still runs.
+                Ok(Err(Unreadable::Newer)) => self.locked = true,
+                Ok(Err(Unreadable::Damaged)) | Err(_) => {}
+            }
+        }
         change(&mut self.settings);
+        let saved = self.save();
+        self.unsaved = saved.is_err();
+        saved
+    }
+
+    /// Writes the settings into the file.
+    fn save(&self) -> io::Result<()> {
         if self.locked {
             return Err(io::Error::other(
                 "the settings file belongs to a newer Creative Hub or cannot be read",
@@ -332,8 +442,66 @@ mod tests {
     }
 
     #[test]
+    fn collections_are_kept_and_damaged_ones_left_out() {
+        let project = |app, name: &str| Project {
+            app,
+            path: std::env::temp_dir().join(name),
+        };
+        let game = project(AppId::Ungine, "Maze.ungineproj");
+        let song = project(AppId::Musiton, "Song.musiton");
+        let mut settings = Settings::default();
+        settings.add_collection(" Maze ");
+        settings.add_collection("Maze");
+        settings.add_collection("  ");
+        settings.add_collection("Old");
+        for project in [&game, &song, &game, &game] {
+            settings.change_collection("Maze", project.clone());
+        }
+        settings.change_collection("unknown", game.clone());
+        settings.remove_collection("Old");
+        let maze = Collection {
+            name: "Maze".to_owned(),
+            projects: vec![song, game],
+        };
+        assert_eq!(settings.collections(), std::slice::from_ref(&maze));
+
+        let good = &json!([{ "name": "a", "projects": [
+            { "app": "ambiton", "path": "/x" },
+            { "app": "ungine", "path": "relative" },
+            7,
+        ]}, { "name": "a" }, { "projects": [] }]);
+        let read = read_collections(good);
+        assert_eq!(read.len(), 1);
+        assert!(read[0].projects.is_empty());
+        assert!(read_collections(&json!("damaged")).is_empty());
+    }
+
+    #[test]
+    fn two_hubs_do_not_undo_each_others_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        let mut one = Store::load(file.clone());
+        let mut two = Store::load(file.clone());
+        one.change(|s| s.tell(AppId::Musiton, 1)).unwrap();
+        two.change(|s| s.tell(AppId::Ungine, 2)).unwrap();
+        one.change(|s| s.tell(AppId::Ambiton, 3)).unwrap();
+        let all = Store::load(file.clone()).settings;
+        let told = [AppId::Musiton, AppId::Ungine, AppId::Ambiton].map(|id| all.told(id));
+        assert_eq!(told, [Some(1), Some(2), Some(3)]);
+        // A newer hub took over: its file stays as it is.
+        let newer = r#"{"version": 99}"#;
+        fs::write(&file, newer).unwrap();
+        assert!(one.change(|s| s.tell(AppId::Musiton, 9)).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+    }
+
+    #[test]
     fn settings_survive_a_restart() {
         let tmp = tempfile::tempdir().unwrap();
+        let song = Project {
+            app: AppId::Musiton,
+            path: tmp.path().join("Song.musiton"),
+        };
         let file = tmp.path().join("hub").join("settings.json");
         let mut store = Store::load(file.clone());
         assert_eq!(store.settings(), &Settings::default());
@@ -346,7 +514,10 @@ mod tests {
                     ..Prefs::default()
                 });
                 s.change_auto(AppId::Musiton);
+                s.tell(AppId::Musiton, 44);
                 s.set_backup_folder(PathBuf::from("/usb"));
+                s.add_collection("Maze");
+                s.change_collection("Maze", song.clone());
                 s.add_backup_extra(PathBuf::from("/a"));
                 s.add_backup_extra(PathBuf::from("/a"));
                 s.add_backup_extra(PathBuf::from("/b"));
@@ -359,9 +530,11 @@ mod tests {
         assert_eq!(again.settings().record(AppId::Musiton), Some(record(42)));
         assert!(!again.settings().prefs().messages);
         assert_eq!(again.settings().backup_folder(), Some(Path::new("/usb")));
+        assert_eq!(again.settings().collections()[0].projects, [song]);
         assert_eq!(again.settings().backup_extra(), [PathBuf::from("/a")]);
         assert!(again.settings().auto(AppId::Musiton));
         assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
+        assert_eq!(again.settings().told(AppId::Musiton), Some(44));
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();

@@ -73,13 +73,13 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] "Report a problem": app, build, system and error text, ready to paste
 - [x] Back up and restore the projects and settings of all apps, on request before every update
 - [x] A settings page: look, colour, text size, how often to look for builds, desktop messages, automatic updates, space, state of the hub to copy
-- [ ] Recently used projects of all apps, opened in the right app (Ungine, Musiton and Knowlify already write a list that `hub_core::backup` reads)
+- [x] Recently used projects of all apps, opened in the right app (Ungine, Musiton and Knowlify already write a list that `hub_core::backup` reads)
 - [ ] One look for the whole suite, chosen in the hub (contract first)
 - [x] "Update automatically", chosen per app
-- [ ] Project folders: a game, its songs and notes together, opened with one click
-- [ ] Run in the background: start with the computer, sit beside the clock, report new builds without a window
+- [x] Project folders: a game, its songs and notes together, opened with one click
+- [x] Run in the background: start with the computer, sit beside the clock, report new builds without a window
 - [ ] Hand sounds over: "Send to Musiton" in Ambiton and Soundify (contract first; built in those apps)
-- [ ] Moving to another computer: install all apps of a backup (projects and settings can be brought back already)
+- [x] Moving to another computer: install all apps of a backup (projects and settings can be brought back already)
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
-- [ ] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts
+- [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts

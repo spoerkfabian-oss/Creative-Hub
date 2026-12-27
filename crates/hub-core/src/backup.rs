@@ -18,6 +18,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::catalog::{catalog, AppId, Platform};
+use crate::projects::{remembered, Project, WITH_PROJECTS};
 
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
@@ -203,7 +204,13 @@ const PLACES: [Place; 10] = [
         windows: "CreativeHub",
         linux: "creative-hub",
         data: false,
-        skip: &["settings.bad", "settings.new"],
+        skip: &[
+            "settings.bad",
+            "settings.new",
+            "background.lock",
+            "background.stop",
+            "window.lock",
+        ],
     },
 ];
 
@@ -219,6 +226,14 @@ impl Place {
             .then_some(base.as_ref())?
             .map(|b| b.join(path))
     }
+}
+
+/// The folder with the settings of `app` on this computer (`None` = it has none).
+pub(crate) fn settings_dir(dirs: &UserDirs, app: AppId) -> Option<PathBuf> {
+    let mut places = PLACES.iter();
+    places
+        .find(|p| p.app == app && p.key == "settings")?
+        .dir(dirs)
 }
 
 /// What a part of a backup is.
@@ -256,10 +271,13 @@ pub struct Plan {
     pub items: Vec<Item>,
     /// What an app or the user named, but cannot be backed up.
     pub missing: Vec<String>,
+    /// The apps that are installed, so that another computer can get them too.
+    pub apps: Vec<AppId>,
 }
 
 /// Looks what belongs into a backup of `app`, or of all apps and the folders `extra`.
-pub fn plan(dirs: &UserDirs, app: Option<AppId>, extra: &[PathBuf]) -> Plan {
+/// `collected`: projects to back up beside those that the apps remember.
+pub fn plan(dirs: &UserDirs, app: Option<AppId>, extra: &[PathBuf], collected: &[Project]) -> Plan {
     let mut plan = Plan {
         home: dirs.home.clone(),
         ..Plan::default()
@@ -279,13 +297,11 @@ pub fn plan(dirs: &UserDirs, app: Option<AppId>, extra: &[PathBuf]) -> Plan {
         });
     }
     let mut projects = Vec::new();
-    for id in [AppId::Ungine, AppId::Musiton, AppId::Knowlify] {
-        if wanted(id) {
-            projects.extend(app_projects(dirs, id));
-        }
-    }
+    let used = WITH_PROJECTS.iter().flat_map(|id| remembered(dirs, *id));
+    let all = used.map(|u| u.project).chain(collected.iter().cloned());
+    projects.extend(all.filter(|p| wanted(p.app)).filter_map(project_item));
     if app.is_none() {
-        projects.extend(extra.iter().map(|dir| project(None, dir.clone())));
+        projects.extend(extra.iter().map(|dir| whole(None, dir.clone())));
     }
     for item in projects {
         add_project(&mut plan, item);
@@ -294,7 +310,7 @@ pub fn plan(dirs: &UserDirs, app: Option<AppId>, extra: &[PathBuf]) -> Plan {
 }
 
 /// A project that is all of the folder `root`.
-fn project(app: Option<AppId>, root: PathBuf) -> Item {
+fn whole(app: Option<AppId>, root: PathBuf) -> Item {
     let name = root.file_name().unwrap_or(root.as_os_str());
     Item {
         app,
@@ -344,48 +360,27 @@ fn add_project(plan: &mut Plan, item: Item) {
     plan.items.push(item);
 }
 
-/// The projects that `app` remembers.
-fn app_projects(dirs: &UserDirs, app: AppId) -> Vec<Item> {
-    let places = PLACES
-        .iter()
-        .filter(|p| p.app == app && p.key == "settings");
-    let Some(settings) = places.filter_map(|p| p.dir(dirs)).next() else {
-        return Vec::new();
-    };
-    // Without the file, or if it is damaged, no projects are known.
-    let read = |name: &str| fs::read_to_string(settings.join(name)).unwrap_or_default();
-    let json = |name: &str| serde_json::from_str::<Value>(&read(name)).unwrap_or_default();
-    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    match app {
-        AppId::Ungine => list(&json("recent_projects.json")["projects"])
-            .iter()
-            .filter_map(|p| Some(Path::new(p["file"].as_str()?).parent()?.to_path_buf()))
-            .map(|root| Item {
-                skip: &["Saved/Cache"],
-                ..project(Some(app), root)
-            })
-            .collect(),
-        AppId::Musiton => list(&json("settings.json")["recent_projects"])
-            .iter()
-            .filter_map(|p| {
-                let file = Path::new(p.as_str()?);
-                let root = file.parent()?.to_path_buf();
-                // A song may lie among other things, e.g. directly in "Documents".
-                let only = [file.file_name()?, "audio".as_ref(), "plugins".as_ref()];
-                Some(Item {
-                    only: only.map(|n| n.to_owned()).to_vec(),
-                    ..project(Some(app), root)
-                })
-            })
-            .collect(),
-        AppId::Knowlify => {
-            let text = read("last-vault.txt");
-            let vault = text.trim_end_matches(['\r', '\n']);
-            let vault = (!vault.is_empty()).then(|| project(Some(app), vault.into()));
-            vault.into_iter().collect()
-        }
-        _ => Vec::new(),
+/// What of `project` is backed up (`None` = its path names no file in a folder).
+fn project_item(project: Project) -> Option<Item> {
+    let Project { app, path } = project;
+    if app == AppId::Knowlify {
+        return Some(whole(Some(app), path));
     }
+    let root = path.parent()?.to_path_buf();
+    let item = whole(Some(app), root);
+    Some(match app {
+        AppId::Ungine => Item {
+            skip: &["Saved/Cache", "Saved/Trash"],
+            ..item
+        },
+        // A song may lie among other things, e.g. directly in "Documents".
+        _ => Item {
+            only: [path.file_name()?, "audio".as_ref(), "plugins".as_ref()]
+                .map(|n| n.to_owned())
+                .to_vec(),
+            ..item
+        },
+    })
 }
 
 /// A finished backup.
@@ -588,6 +583,7 @@ fn list_text(
         "created": now,
         "hub": hub,
         "app": app.map(AppId::key),
+        "apps": plan.apps.iter().map(|a| a.key()).collect::<Vec<_>>(),
         "items": items,
         "left_out": left_out,
     });
@@ -852,9 +848,18 @@ enum Origin {
     Path(PathBuf),
 }
 
+/// What is in a backup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// What can be brought back.
+    pub parts: Vec<Part>,
+    /// The apps that were installed.
+    pub apps: Vec<AppId>,
+}
+
 /// What is in the backup `file`. The hub's own settings are left out: they are only there to be
 /// looked up.
-pub fn contents(file: &Path) -> Result<Vec<Part>, BackupError> {
+pub fn contents(file: &Path) -> Result<Contents, BackupError> {
     let mut zip = open_zip(file)?;
     let mut text = String::new();
     zip.by_name(LIST)
@@ -868,7 +873,18 @@ pub fn contents(file: &Path) -> Result<Vec<Part>, BackupError> {
         _ => return Err(BackupError::Damaged),
     }
     let items = list["items"].as_array().ok_or(BackupError::Damaged)?;
-    Ok(items.iter().filter_map(read_part).collect())
+    let parts: Vec<_> = items.iter().filter_map(read_part).collect();
+    let named = list["apps"].as_array();
+    let had = |app: AppId| match named {
+        Some(named) => named.iter().any(|key| key == app.key()),
+        // Only one app was backed up.
+        None => parts.iter().any(|p| p.app == Some(app)),
+    };
+    let apps = catalog().iter().map(|a| a.id).filter(|id| had(*id));
+    Ok(Contents {
+        apps: apps.collect(),
+        parts,
+    })
 }
 
 /// An entry of the list; `None` if this hub cannot bring it back.
@@ -1222,7 +1238,7 @@ mod tests {
         let dirs = home(tmp.path());
         let home = dirs.home.clone().unwrap();
         let extra = [home.join("Notes"), home.clone(), home.join("nowhere")];
-        let plan = plan(&dirs, None, &extra);
+        let plan = plan(&dirs, None, &extra, &[]);
         assert_eq!(
             names(&plan),
             [
@@ -1239,15 +1255,15 @@ mod tests {
         for dir in missing {
             assert!(plan.missing.contains(&dir.display().to_string()));
         }
-        let one = super::plan(&dirs, Some(AppId::Knowlify), &extra);
+        let one = super::plan(&dirs, Some(AppId::Knowlify), &extra, &[]);
         assert_eq!(one.items.len(), 2);
         // A chosen folder that holds projects takes their place.
         let documents = [home.join("Documents")];
-        let whole = super::plan(&dirs, None, &documents);
+        let whole = super::plan(&dirs, None, &documents, &[]);
         assert!(names(&whole).contains(&(None, "Documents")));
         assert!(!names(&whole).contains(&(Some(AppId::Ungine), "Game")));
         let none = UserDirs::none(Platform::Linux);
-        assert_eq!(super::plan(&none, None, &[]), Plan::default());
+        assert_eq!(super::plan(&none, None, &[], &[]), Plan::default());
     }
 
     #[test]
@@ -1256,7 +1272,7 @@ mod tests {
         let dirs = home(tmp.path());
         // Backups inside a project are not backed up again.
         let target = dirs.home.as_ref().unwrap().join("Notes/backups");
-        let plan = plan(&dirs, None, &[]);
+        let plan = plan(&dirs, None, &[], &[]);
         let made = create(&plan, &target, None, Some(12), NOW, &all).unwrap();
         assert_eq!(made.left_out, plan.missing);
         assert!(made.file.ends_with("creative-hub-2026-12-27-153012.zip"));
@@ -1294,7 +1310,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = home(tmp.path());
         let target = tmp.path().join("backups");
-        let plan = plan(&dirs, None, &[]);
+        let plan = plan(&dirs, None, &[], &[]);
         let stopped = create(&plan, &target, None, None, NOW, &|done, _| done == 0);
         assert!(matches!(stopped, Err(BackupError::Cancelled)));
         assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
@@ -1306,7 +1322,7 @@ mod tests {
     fn another_computer_gets_everything_back() {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = home(tmp.path());
-        let plan = plan(&dirs, None, &[]);
+        let plan = plan(&dirs, None, &[], &[]);
         let made = create(&plan, &tmp.path().join("b"), None, None, NOW, &all).unwrap();
         let new = tmp.path().join("bert");
         let dirs = UserDirs {
@@ -1317,7 +1333,7 @@ mod tests {
         };
         // The folder is there already, but without the song.
         write(new.join("Documents/other.pdf"), "stays");
-        let parts = contents(&made.file).unwrap();
+        let parts = contents(&made.file).unwrap().parts;
         assert_eq!(parts.len(), 6);
         for part in &parts {
             restore(&made.file, part, &dirs, NOW, &all).unwrap();
@@ -1350,14 +1366,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = home(tmp.path());
         let home = dirs.home.clone().unwrap();
-        let plan = plan(&dirs, Some(AppId::Knowlify), &[]);
+        let plan = plan(&dirs, Some(AppId::Knowlify), &[], &[]);
         let app = Some(AppId::Knowlify);
         let made = create(&plan, &tmp.path().join("b"), app, None, NOW, &all).unwrap();
         write(home.join("Notes/a.md"), "newer");
         let vault = home.join(".config/knowlify");
         write(vault.join("last-vault.txt"), "other");
         write(vault.join("new.txt"), "not in the backup");
-        let parts = contents(&made.file).unwrap();
+        let parts = contents(&made.file).unwrap().parts;
         for part in &parts {
             restore(&made.file, part, &dirs, NOW, &all).unwrap();
         }
