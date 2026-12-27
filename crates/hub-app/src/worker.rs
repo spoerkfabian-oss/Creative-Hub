@@ -380,8 +380,8 @@ pub fn look_closed(
 }
 
 /// Shows a message on the desktop.
-pub fn tell(installer: Arc<dyn Installer>, title: String, text: &'static str) {
-    std::thread::spawn(move || installer.tell(&title, text));
+pub fn tell(installer: Arc<dyn Installer>, title: String, text: String) {
+    std::thread::spawn(move || installer.tell(&title, &text));
 }
 
 /// Remembers the user's choices on the settings page.

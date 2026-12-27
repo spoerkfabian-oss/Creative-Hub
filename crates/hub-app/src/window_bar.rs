@@ -11,6 +11,7 @@ use egui::{
     Response, Sense, Ui, ViewportCommand,
 };
 
+use crate::language::tr;
 use crate::look;
 
 /// Width of a button.
@@ -161,7 +162,7 @@ pub fn top_row(ui: &mut Ui, row: Rect) -> Rect {
     for (i, (kind, name, command)) in buttons.into_iter().enumerate() {
         let left = split + i as f32 * BUTTON;
         let rect = Rect::from_min_size(pos2(left, row.top()), vec2(BUTTON, row.height()));
-        if button(ui, rect, kind, name).clicked() {
+        if button(ui, rect, kind, &tr(name)).clicked() {
             ctx.send_viewport_cmd(command);
         }
     }

@@ -2,7 +2,9 @@
 
 use egui::{vec2, Align, Button, Layout, Ui};
 use hub_core::catalog::AppId;
+use hub_core::prefs::Language;
 
+use crate::language::{shown, tr};
 use crate::look;
 use crate::view::Action;
 
@@ -167,21 +169,177 @@ const BOOK: [Chapter; 15] = [
     },
 ];
 
+/// The same in German.
+const GERMAN: [Chapter; BOOK.len()] = [
+    Chapter {
+        title: "Erste Schritte",
+        app: None,
+        parts: &[
+            ("Wofür der Hub da ist", "Er installiert deine Apps, hält sie aktuell und startet sie. Jede App hat eine Karte mit deinem Build und dem neuesten."),
+            ("Eine App installieren", "Klicke auf ihrer Karte auf „Installieren“. Das System fragt vielleicht um Erlaubnis oder nach dem Passwort. Für mehrere auf einmal klicke neben „Verfügbar“ auf „Mehrere installieren…“ und setze Häkchen."),
+            ("Eine App starten", "Klicke auf ihrer Karte auf „Starten“."),
+            ("Eine App ist installiert, wird aber nicht gefunden", "Öffne das Menü ihrer Karte, klicke auf „Ordner wählen…“ und wähle den Ordner, in dem sie liegt."),
+        ],
+    },
+    Chapter {
+        title: "Updates",
+        app: None,
+        parts: &[
+            ("Eine App oder alle", "„Aktualisieren“ auf einer Karte aktualisiert diese App, „Alle aktualisieren“ oben alle nacheinander. Auf der Karte steht, was neu ist."),
+            ("Die App ist noch offen", "Unter einer laufenden App wird nichts ersetzt. Schließe sie: Das Update startet dann von selbst."),
+            ("Ohne Klick", "Schalte im Menü einer Karte „Automatisch aktualisieren“ ein, oder unter „Einstellungen“ > „Updates“. Dort wählst du auch, wie oft der Hub nach neuen Builds sucht."),
+            ("Ohne Fenster", "„Einstellungen“ > „Allgemein“ > „Ohne Fenster weiterlaufen“: Wenn du den Hub schließt, bleibt ein Symbol neben der Uhr und meldet dir neue Builds. „Beenden“ in seinem Menü schließt es."),
+            ("Ist das sicher?", "Jeder Download wird geprüft, bevor er benutzt wird. Stimmt etwas nicht, wird nichts installiert."),
+        ],
+    },
+    Chapter {
+        title: "Zurück, entfernen",
+        app: None,
+        parts: &[
+            ("Der neue Build hat einen Fehler", "Öffne das Menü der Karte und wähle einen älteren Build. Der Hub bietet den fehlerhaften dann nicht mehr an, nur neuere."),
+            ("Eine App entfernen", "Öffne das Menü der Karte und klicke auf „Entfernen…“. Deine Projekte und Einstellungen bleiben. Fehlt der Eintrag, wurde die App nicht mit einem Setup oder Paket installiert: Lösche dann ihren Ordner selbst."),
+        ],
+    },
+    Chapter {
+        title: "Projekte",
+        app: None,
+        parts: &[
+            ("Zuletzt benutzt", "„Projekte“ oben zeigt, was du zuletzt in Ungine, Musiton und Knowlify geöffnet hast. „Öffnen“ startet die richtige App damit."),
+            ("Mappen", "Eine Mappe hält zusammen, was zusammengehört: ein Spiel, seine Songs und seine Notizen. Tippe einen Namen, klicke auf „Anlegen“ und dann neben einem Projekt auf „Hinzufügen zu…“. „Alle öffnen“ öffnet alles darin."),
+            ("Nichts wird verschoben", "Eine Mappe merkt sich nur, wo die Projekte liegen. Wenn du sie entfernst, wird kein Projekt gelöscht."),
+        ],
+    },
+    Chapter {
+        title: "Sicherungen",
+        app: None,
+        parts: &[
+            ("Eine anlegen", "„Einstellungen“ > „Sicherung“: Wähle einen Ordner, am besten auf einem anderen Laufwerk, und klicke auf „Jetzt sichern“. Schließe vorher deine Apps, damit alles gespeichert ist."),
+            ("Was darin ist", "Die Einstellungen aller Apps, die zuletzt benutzten Projekte und die in Mappen, dazu die Ordner, die du selbst hinzufügst. Nicht die Apps, nicht Ungines Schlüssel zum Signieren von Spielen und keine Sounds, auf die ein Song nur verweist."),
+            ("Etwas zurückholen", "Klicke neben einer Sicherung auf „Zeigen…“, dann neben einem Teil auf „Zurückholen“. Nichts wird überschrieben: Ein Projekt, das noch da ist, bekommt eine Kopie daneben."),
+        ],
+    },
+    Chapter {
+        title: "Neuer Computer",
+        app: None,
+        parts: &[
+            ("Auf dem alten", "Schließe alle Apps, mache eine Sicherung auf einen USB-Stick und kopiere Ungines Schlüssel selbst, falls du deine Spiele signierst."),
+            ("Auf dem neuen", "Installiere Creative Hub. Wähle unter „Einstellungen“ > „Sicherung“ den Ordner auf dem USB-Stick und klicke neben der neuesten Sicherung auf „Zeigen…“."),
+            ("Danach", "„Alles holen“ bringt Projekte und Einstellungen, „Installieren“ holt die Apps, die noch fehlen. Projekte kommen an dieselbe Stelle in deinem persönlichen Ordner. Mappen musst du neu anlegen."),
+        ],
+    },
+    Chapter {
+        title: "Wenn etwas klemmt",
+        app: None,
+        parts: &[
+            ("Keine Verbindung", "Der Hub braucht das Internet, um nach Builds zu suchen. Installierte Apps starten auch ohne. „Neu prüfen“ versucht es noch einmal."),
+            ("GitHub begrenzt die Anfragen", "Ohne Konto ist nur eine bestimmte Zahl von Anfragen pro Stunde erlaubt. Warte eine Stunde und klicke dann auf „Neu prüfen“."),
+            ("Windows warnt vor einer Datei", "Die Apps sind nicht signiert. Klicke auf „Weitere Informationen“, dann auf „Trotzdem ausführen“."),
+            ("Eine App startet nicht oder hat einen Fehler", "Öffne das Menü ihrer Karte und klicke auf „Problem melden…“. Kopiere den Text und füge ihn in den Chat mit Claude ein. Der Hub sendet selbst nichts."),
+        ],
+    },
+    Chapter {
+        title: "Ungine",
+        app: Some(AppId::Ungine),
+        parts: &[
+            ("Was es ist", "Eine Spiele-Engine mit Editor: Szenen, Blueprints, Physik, 3D-Audio, Gelände und ein Player für fertige Spiele."),
+            ("Loslegen", "Wähle im Projektfenster eine Vorlage. Ziehe Modelle und Sounds aus dem Content Browser in die Szene."),
+            ("Umsehen", "Klicke ins Bild, dann W A S D. Umsehen mit der rechten Maustaste. 1, 2, 3: verschieben, drehen, skalieren."),
+            ("Tasten", "Strg+P: im Editor spielen. Strg+B: Spiel bauen und starten. Strg+Z: rückgängig."),
+        ],
+    },
+    Chapter {
+        title: "Musiton",
+        app: Some(AppId::Musiton),
+        parts: &[
+            ("Was es ist", "Ein Programm zum Musikmachen: Songs aufnehmen, anordnen, mischen und exportieren."),
+            ("Loslegen", "„File“ > „New from template“ öffnet ein kurzes Beispiel in deinem Genre, „Help“ > „Open demo song“ einen ganzen Song."),
+            ("Sounds", "Klicke im Browser auf ein Sample, um es zu hören, und ziehe es auf eine Spur, um es zu benutzen."),
+            ("Tasten", "Strg+K findet jeden Befehl, jede Taste und jede Einstellung. „Help“ > „Keyboard shortcuts…“ bietet auch die Tasten von FL Studio, Ableton Live und Reaper."),
+        ],
+    },
+    Chapter {
+        title: "Ambiton",
+        app: Some(AppId::Ambiton),
+        parts: &[
+            ("Was es ist", "Macht Geräusche für Spiele und Filme: Schritte, Wind, Motoren und mehr."),
+            ("Loslegen", "Wähle ein Geräusch und bewege die Regler, oder nimm ein fertiges unter „Ready-made“."),
+            ("Für dein Spiel", "„Export as Ungine Sound Cue“ schreibt mehrere Varianten in ein Ungine-Projekt; das Spiel spielt jedes Mal eine andere."),
+            ("Tasten", "Leertaste: abspielen. R: ein neues Geräusch derselben Art. C: zwischen Sound A und B wechseln. Strg+Z: rückgängig."),
+        ],
+    },
+    Chapter {
+        title: "Soundify",
+        app: Some(AppId::Soundify),
+        parts: &[
+            ("Was es ist", "Ein Wavetable-Synthesizer: ein eigenes Programm und ein Plugin (VST3 und CLAP) für Musiton und andere Musikprogramme."),
+            ("Loslegen", "„Self-test“ spielt eine Melodie mit dem aktuellen Sound. Ziehe einen Regler hoch oder runter; ein Doppelklick setzt ihn zurück."),
+            ("Bewegung", "Ziehe „LFO“, „ENV“ oder ein Makro auf einen Regler, dann bewegt es diesen Regler."),
+            ("Tasten", "A S D F G H J K L spielen die weißen Tasten, W E T U O P die schwarzen, die Pfeile wechseln die Oktave."),
+        ],
+    },
+    Chapter {
+        title: "Timesaver",
+        app: Some(AppId::Timesaver),
+        parts: &[
+            ("Was es ist", "Zeigt Bild für Bild, wo ein Programm Zeit verliert."),
+            ("Loslegen", "Drücke F1: Ein kurzes Buch im Programm erklärt alles Schritt für Schritt."),
+            ("Vergleichen", "„Before/After“ zeigt, ob eine Änderung ein Programm schneller gemacht hat."),
+            ("Tasten", "M: eine Stelle markieren. Strg+F: suchen. Pos1: alles zeigen."),
+        ],
+    },
+    Chapter {
+        title: "Knowlify",
+        app: Some(AppId::Knowlify),
+        parts: &[
+            ("Was es ist", "Ein Notizbuch. Deine Notizen sind normale Textdateien in einem Ordner deiner Wahl, ohne Konto und ohne Cloud."),
+            ("Loslegen", "Wähle beim Start einen Ordner für deine Notizen."),
+            ("Aus Samsung Notes", "Speichere die Notizen dort als „Samsung Notes-Datei“, kopiere sie auf den Computer und klicke in Knowlify auf „Import…“. Behalte die Originale, bis du das Ergebnis geprüft hast."),
+        ],
+    },
+    Chapter {
+        title: "SysMon",
+        app: Some(AppId::SysMon),
+        parts: &[
+            ("Was es ist", "Zeigt, was deine Festplatte füllt, wie warm und ausgelastet der Computer ist und welche Programme laufen. Nur für Linux."),
+            ("Platz schaffen", "Klicke auf ein Laufwerk, um es zu durchsuchen, dann auf einen Ordner, um hineinzusehen. Mit einem Rechtsklick verschiebst du eine Datei in den Papierkorb; der Platz ist erst frei, wenn der Papierkorb leer ist."),
+            ("Mehr", "„Handbook“ im Programm erklärt alles in kurzen Kapiteln."),
+        ],
+    },
+    Chapter {
+        title: "Vaultiton",
+        app: Some(AppId::Vaultiton),
+        parts: &[
+            ("Was es ist", "Findet jede Datei, die du mit Ambiton, Soundify, Musiton und Ungine gemacht hast. Es ändert deine Dateien nie."),
+            ("Loslegen", "Klicke auf „Add folder …“ und wähle einen Ordner. Neue Dateien werden bei jedem Start und mit „Rescan“ gefunden."),
+            ("Suchen", "Strg+F springt zur Suche. Wortteile genügen: „kick deep“ findet „Deep Kick 01.wav“."),
+        ],
+    },
+];
+
+/// The book in the language of the window.
+fn book() -> &'static [Chapter] {
+    match shown() {
+        Language::English => &BOOK,
+        Language::German => &GERMAN,
+    }
+}
+
 /// Draws the guide, open at `chapter` (counted from 0); returns the actions the user triggered
 /// this frame.
 pub fn guide_ui(ui: &mut Ui, chapter: usize) -> Vec<Action> {
     let mut actions = Vec::new();
-    let chapter = chapter.min(BOOK.len() - 1);
+    let book = book();
+    let chapter = chapter.min(book.len() - 1);
     ui.horizontal_top(|ui| {
         let size = vec2(CHAPTERS, ui.available_height());
         ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
             let list = egui::ScrollArea::vertical().id_salt("chapters");
             list.auto_shrink(false).show(ui, |ui| {
                 ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                    for (n, page) in BOOK.iter().enumerate() {
-                        if n > 0 && page.app.is_some() != BOOK[n - 1].app.is_some() {
+                    for (n, page) in book.iter().enumerate() {
+                        if n > 0 && page.app.is_some() != book[n - 1].app.is_some() {
                             ui.add_space(4.0);
-                            ui.weak("The apps");
+                            ui.weak(tr("The apps"));
                         }
                         let button = Button::selectable(n == chapter, page.title);
                         if ui.add(button).clicked() {
@@ -203,11 +361,12 @@ pub fn guide_ui(ui: &mut Ui, chapter: usize) -> Vec<Action> {
 }
 
 fn page_ui(ui: &mut Ui, chapter: usize, actions: &mut Vec<Action>) {
+    let book = book();
     look::area(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.weak(format!("Chapter {} of {}", chapter + 1, BOOK.len()));
-        ui.heading(BOOK[chapter].title);
-        for (heading, text) in BOOK[chapter].parts {
+        ui.weak(tr(&format!("Chapter {} of {}", chapter + 1, book.len())));
+        ui.heading(book[chapter].title);
+        for (heading, text) in book[chapter].parts {
             ui.add_space(12.0);
             ui.label(look::title(ui, heading));
             ui.add_space(2.0);
@@ -215,10 +374,10 @@ fn page_ui(ui: &mut Ui, chapter: usize, actions: &mut Vec<Action>) {
         }
         ui.add_space(16.0);
         ui.horizontal(|ui| {
-            if chapter > 0 && ui.button("Previous").clicked() {
+            if chapter > 0 && ui.button(tr("Previous")).clicked() {
                 actions.push(Action::OpenGuide(chapter - 1));
             }
-            if let Some(next) = BOOK.get(chapter + 1) {
+            if let Some(next) = book.get(chapter + 1) {
                 let text = format!("Next: {}", next.title);
                 if look::main_button(ui, true, &text).clicked() {
                     actions.push(Action::OpenGuide(chapter + 1));
@@ -253,6 +412,27 @@ mod tests {
         for app in catalog() {
             let chapter = BOOK.iter().find(|c| c.app == Some(app.id));
             assert_eq!(chapter.unwrap().title, app.name);
+        }
+    }
+
+    #[test]
+    fn the_german_book_has_the_same_pages_and_names_buttons_as_they_are() {
+        for (english, german) in BOOK.iter().zip(&GERMAN) {
+            assert_eq!(english.app, german.app);
+            assert_eq!(english.parts.len(), german.parts.len(), "{}", german.title);
+            // Windows and the other apps have buttons of their own.
+            if english.app.is_some() || english.title == "When it fails" {
+                continue;
+            }
+            for ((_, english), (_, german)) in english.parts.iter().zip(german.parts) {
+                let german = german.split(['„', '“']).skip(1).step_by(2);
+                let buttons: Vec<_> = english.split('"').skip(1).step_by(2).collect();
+                assert_eq!(buttons.len(), german.clone().count(), "{english}");
+                let translated = |b: &&str| crate::language::translate(Language::German, b);
+                for button in buttons.iter().map(translated) {
+                    assert!(german.clone().any(|g| g == button), "{button}: {english}");
+                }
+            }
         }
     }
 

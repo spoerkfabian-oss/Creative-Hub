@@ -19,6 +19,7 @@ use hub_app::computer::{real_time, settings_folder, Computer};
 use hub_app::demo::DemoInstaller;
 use hub_app::github::GithubSource;
 use hub_app::job::Installer as _;
+use hub_app::language::translate;
 use hub_app::system::RealSystem;
 use hub_app::worker::{FolderPicker, Wanted};
 use hub_core::source::MockSource;
@@ -91,13 +92,15 @@ fn demo_services() -> anyhow::Result<Services> {
 }
 
 /// The system's window for choosing a folder.
-fn folder_dialog() -> FolderPicker {
-    Arc::new(|wanted| {
+fn folder_dialog(computer: Arc<Computer>) -> FolderPicker {
+    Arc::new(move |wanted| {
         let title = match wanted {
             Wanted::App(app) => format!("Where is {} installed?", app.name),
             Wanted::Backups => "Where shall backups go?".to_owned(),
             Wanted::Extra => "Which folder shall be backed up too?".to_owned(),
         };
+        let language = computer.store().settings().prefs().language;
+        let title = translate(language, &title);
         rfd::FileDialog::new().set_title(title).pick_folder()
     })
 }
@@ -121,11 +124,12 @@ fn main() -> anyhow::Result<()> {
 
 /// The real network and computer.
 fn real_services() -> anyhow::Result<Services> {
+    let computer = Arc::new(Computer::real().context("your home folder is unknown")?);
     Ok(Services {
         source: Arc::new(GithubSource::default()),
-        computer: Arc::new(Computer::real().context("your home folder is unknown")?),
+        computer: computer.clone(),
         installer: Arc::new(RealSystem::default()),
-        pick_folder: folder_dialog(),
+        pick_folder: folder_dialog(computer),
     })
 }
 

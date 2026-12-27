@@ -96,6 +96,26 @@ impl TextSize {
 }
 
 choice!(
+    /// The window's language.
+    Language, English {
+        /// English.
+        English = "en", "English";
+        /// German.
+        German = "de", "Deutsch";
+    }
+);
+
+choice!(
+    /// How the apps are shown.
+    Layout, List {
+        /// One below the other, with all details.
+        List = "list", "List";
+        /// Side by side.
+        Tiles = "tiles", "Tiles";
+    }
+);
+
+choice!(
     /// How often the open hub looks for new builds; it always does so at its start.
     CheckEvery, SixHours {
         /// Every hour.
@@ -147,12 +167,16 @@ impl Keep {
 /// The user's choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
+    /// The window's language.
+    pub language: Language,
     /// Dark or light.
     pub mode: Mode,
     /// The colour of what stands out.
     pub accent: Accent,
     /// Size of the text.
     pub text: TextSize,
+    /// How the apps are shown.
+    pub layout: Layout,
     /// The system draws the title bar, not the hub.
     pub system_frame: bool,
     /// How often to look for new builds.
@@ -174,9 +198,11 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            language: Language::default(),
             mode: Mode::default(),
             accent: Accent::default(),
             text: TextSize::default(),
+            layout: Layout::default(),
             system_frame: false,
             check: CheckEvery::default(),
             messages: true,
@@ -195,6 +221,7 @@ impl Prefs {
         let default = Prefs::default();
         let yes = |key: &str, default: bool| file[key].as_bool().unwrap_or(default);
         Prefs {
+            language: choice(file, "language").unwrap_or_default(),
             // Hubs before build 12 knew only dark and light.
             mode: choice(file, "look").unwrap_or(match file["light"] == true {
                 true => Mode::Light,
@@ -202,6 +229,7 @@ impl Prefs {
             }),
             accent: choice(file, "accent").unwrap_or_default(),
             text: choice(file, "text").unwrap_or_default(),
+            layout: choice(file, "layout").unwrap_or_default(),
             system_frame: yes("system_frame", default.system_frame),
             check: choice(file, "check").unwrap_or_default(),
             messages: yes("messages", default.messages),
@@ -216,10 +244,12 @@ impl Prefs {
     /// Writes them into the settings file.
     pub(crate) fn write(&self, file: &mut Map<String, Value>) {
         for (key, value) in [
+            ("language", json!(self.language.key())),
             ("light", json!(self.mode == Mode::Light)),
             ("look", json!(self.mode.key())),
             ("accent", json!(self.accent.key())),
             ("text", json!(self.text.key())),
+            ("layout", json!(self.layout.key())),
             ("system_frame", json!(self.system_frame)),
             ("check", json!(self.check.key())),
             ("messages", json!(self.messages)),
@@ -253,19 +283,39 @@ mod tests {
 
     #[test]
     fn every_answer_is_found_again() {
+        all_different::<Language>();
         all_different::<Mode>();
         all_different::<Accent>();
         all_different::<TextSize>();
+        all_different::<Layout>();
         all_different::<CheckEvery>();
         all_different::<Keep>();
+    }
+
+    /// The other apps may read these from the hub's settings file (ARCHITECTURE, rule 28).
+    #[test]
+    fn what_other_apps_read_never_changes() {
+        let mut file = Map::new();
+        Prefs::default().write(&mut file);
+        for (key, value) in [("look", "dark"), ("text", "normal"), ("language", "en")] {
+            assert_eq!(file[key], value);
+        }
+        fn keys<C: Choice>() -> Vec<&'static str> {
+            C::ALL.iter().map(|c| c.key()).collect()
+        }
+        assert_eq!(keys::<Mode>(), ["dark", "light", "system"]);
+        assert_eq!(keys::<TextSize>(), ["small", "normal", "large"]);
+        assert_eq!(keys::<Language>(), ["en", "de"]);
     }
 
     #[test]
     fn choices_survive_and_nonsense_counts_as_not_chosen() {
         let prefs = Prefs {
+            language: Language::German,
             mode: Mode::System,
             accent: Accent::Red,
             text: TextSize::Large,
+            layout: Layout::Tiles,
             system_frame: true,
             check: CheckEvery::Start,
             messages: false,
