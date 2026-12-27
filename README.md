@@ -20,7 +20,7 @@ If an app is still open, its update waits and starts when you close it, as long 
 Under "Settings" > "General", "Go on without a window" keeps the hub beside the clock when you close it, and "Start with the computer" starts it there. It looks for new builds and tells you about them; its menu has "Open Creative Hub", "Look for new builds" and "Quit". Both are off at first.
 "Guide" is a small book about the hub, with a page for every app. In a narrow window it is under "Settings" > "General".
 Moving to another computer: make a backup, install the hub there, choose the folder with the backup under "Settings" > "Backup", then "Show…": "Install" gets the missing apps, "Bring all back" the projects and settings.
-"Settings" holds the look (dark, light, like the system), six colours, the text size, how often to look for builds, desktop messages, and how much space the apps take.
+"Settings" holds the look (dark, light, like the system), six colours, the text size, list or tiles, how often to look for builds, desktop messages, and how much space the apps take.
 "Settings" > "Backup" saves the settings of all apps, the projects that Ungine, Musiton and Knowlify opened last, and folders you add yourself into one `.zip` file; "Show…" brings single things or everything back, without overwriting anything. Sounds and presets of Ambiton and Soundify are only in it if you add their folder. Not in it: Ungine's keys for signing games, and sounds that a song only links to.
 "Install several…" installs all the apps you tick, one after the other. "Remove…" removes an app again
 after a question; your own files stay (portable copies are deleted by hand). "Look" changes between dark and light, and between

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use hub_core::catalog::{AppId, AppInfo};
 use hub_core::install::{Env, InstallKind, Installed};
-use hub_core::prefs::Prefs;
+use hub_core::prefs::{Layout, Prefs};
 use hub_core::projects::Project;
 use hub_core::release::{Asset, Release};
 use hub_core::source::FetchError;
@@ -27,6 +27,10 @@ const WIDE: f32 = 560.0;
 
 /// Width and height of an app's icon.
 const ICON_SIZE: f32 = 44.0;
+
+/// Smallest width of a tile, its height, and the space between tiles.
+const TILE: egui::Vec2 = egui::vec2(214.0, 164.0);
+const TILE_GAP: f32 = 6.0;
 
 /// What the user asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,13 +419,13 @@ pub fn header_ui(
 }
 
 /// Draws all cards, the installed apps first; returns the actions the user triggered this frame.
-/// `available`: also the apps that are not installed.
+/// `prefs`: how, and whether also the apps that are not installed.
 pub fn hub_ui(
     ui: &mut egui::Ui,
     cards: &[AppCard],
     env: &Env,
     jobs: Jobs<'_>,
-    available: bool,
+    prefs: Prefs,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -433,7 +437,7 @@ pub fn hub_ui(
         let looking: Vec<_> = cards.iter().filter(|c| c.installed.is_none()).collect();
         let installed: Vec<_> = cards.iter().filter(|c| known(c, true)).collect();
         // Without any app the window would be empty.
-        let hidden = !available && !installed.is_empty();
+        let hidden = !prefs.available && !installed.is_empty();
         let available = cards.iter().filter(|c| !hidden && known(c, false));
         let available: Vec<_> = available.collect();
         for (heading, cards) in [
@@ -455,8 +459,13 @@ pub fn hub_ui(
                 });
                 ui.add_space(4.0);
             }
-            for card in cards {
-                card_ui(ui, card, env, jobs, &mut actions);
+            match prefs.layout {
+                Layout::List => {
+                    for card in cards {
+                        card_ui(ui, card, env, jobs, &mut actions);
+                    }
+                }
+                Layout::Tiles => tiles_ui(ui, &cards, env, jobs, &mut actions),
             }
             ui.add_space(6.0);
         }
@@ -563,6 +572,133 @@ pub fn hub_update_ui(
     actions
 }
 
+/// The `cards` side by side, as many as fit. One that has more to say (a question, a problem)
+/// takes the whole width: below the tiles of its row, or in its place if it begins the row.
+fn tiles_ui(
+    ui: &mut egui::Ui,
+    cards: &[&AppCard],
+    env: &Env,
+    jobs: Jobs<'_>,
+    actions: &mut Vec<Action>,
+) {
+    ui.spacing_mut().item_spacing = egui::Vec2::splat(TILE_GAP);
+    let width = ui.available_width();
+    let columns = ((width + TILE_GAP) / (TILE.x + TILE_GAP)).floor().max(1.0);
+    let size = egui::vec2((width + TILE_GAP) / columns - TILE_GAP, TILE.y);
+    let (mut row, mut large) = (Vec::new(), Vec::new());
+    for (i, card) in cards.iter().enumerate() {
+        if card.message.is_some() || card.closing.is_some() || card.asking.is_some() {
+            large.push(card);
+        } else {
+            row.push(card);
+        }
+        let last = i + 1 == cards.len();
+        if !last && !row.is_empty() && row.len() < columns as usize {
+            continue;
+        }
+        if !row.is_empty() {
+            ui.horizontal_top(|ui| {
+                for card in row.drain(..) {
+                    tile_ui(ui, card, env, jobs, size, actions);
+                }
+            });
+        }
+        for card in large.drain(..) {
+            card_ui(ui, card, env, jobs, actions);
+        }
+    }
+}
+
+/// One app as a tile of this `size`.
+fn tile_ui(
+    ui: &mut egui::Ui,
+    card: &AppCard,
+    env: &Env,
+    jobs: Jobs<'_>,
+    size: egui::Vec2,
+    actions: &mut Vec<Action>,
+) {
+    let id = card.info.id;
+    let spacing = ui.global_style().spacing.item_spacing;
+    let busy = jobs.running.is_some();
+    let waiting = jobs.waiting.contains(&id);
+    let own_job = jobs.running.filter(|job| job.id == id);
+    let free = own_job.is_none() && !waiting;
+    let frame = look::area(ui.style());
+    let inside = size - frame.total_margin().sum();
+    frame.show(ui, |ui| {
+        ui.set_min_size(inside);
+        ui.set_max_width(inside.x);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = spacing;
+            ui.horizontal_top(|ui| {
+                icon_ui(ui, id);
+                let right = egui::Layout::right_to_left(egui::Align::Min);
+                ui.with_layout(right, |ui| {
+                    if free && card.installed.is_some() {
+                        more_ui(ui, card, busy, actions);
+                    }
+                });
+            });
+            ui.label(look::title(ui, card.info.name));
+            // What does not fit is shown under the mouse.
+            let line =
+                |ui: &mut egui::Ui, text: egui::RichText| ui.add(egui::Label::new(text).truncate());
+            line(ui, egui::RichText::new(card.info.description).weak());
+            line(ui, installed_text(card.installed.as_ref()).into());
+            if let Some(job) = own_job {
+                job_ui(ui, job, actions);
+                return;
+            }
+            let newest = latest_text(card.latest.as_ref());
+            let news = line(
+                ui,
+                match card.status() {
+                    Some(status @ (Status::UpToDate | Status::UpdateAvailable | Status::Ahead)) => {
+                        status_text(status).into()
+                    }
+                    _ => newest.into(),
+                },
+            );
+            if card.can_update(env) || card.can_install(env) {
+                news.on_hover_ui(|ui| {
+                    if card.can_update(env) {
+                        news_ui(ui, card);
+                    }
+                    ui.weak(card.info.hint.unwrap_or_default());
+                });
+            }
+            ui.horizontal_wrapped(|ui| match jobs.chosen {
+                _ if waiting => {
+                    ui.label("Waiting…");
+                    if ui.button("Cancel").clicked() {
+                        actions.push(Action::Cancel(id));
+                    }
+                }
+                Some(chosen) if card.can_install(env) => choose_ui(ui, id, chosen, actions),
+                _ => main_buttons_ui(ui, card, env, busy, actions),
+            });
+        });
+    });
+}
+
+/// The icon of an app.
+fn icon_ui(ui: &mut egui::Ui, id: AppId) {
+    let size = egui::Vec2::splat(ICON_SIZE);
+    match icons::icon(ui.ctx(), id) {
+        Some(icon) => ui.image((icon.id(), size)),
+        None => ui.allocate_response(size, egui::Sense::hover()),
+    };
+}
+
+/// The tick for installing several apps.
+fn choose_ui(ui: &mut egui::Ui, id: AppId, chosen: &[AppId], actions: &mut Vec<Action>) {
+    let mut ticked = chosen.contains(&id);
+    if ui.checkbox(&mut ticked, "Install").changed() {
+        actions.push(Action::Choose(id));
+    }
+}
+
 /// One app's card: its icon, and beside it everything else.
 fn card_ui(
     ui: &mut egui::Ui,
@@ -571,18 +707,13 @@ fn card_ui(
     jobs: Jobs<'_>,
     actions: &mut Vec<Action>,
 ) {
-    let id = card.info.id;
     let spacing = ui.global_style().spacing.item_spacing;
     look::area(ui.style()).show(ui, |ui| {
         ui.spacing_mut().item_spacing = spacing;
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            let size = egui::Vec2::splat(ICON_SIZE);
-            match icons::icon(ui.ctx(), id) {
-                Some(icon) => ui.image((icon.id(), size)),
-                None => ui.allocate_response(size, egui::Sense::hover()),
-            };
+            icon_ui(ui, card.info.id);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = spacing;
                 card_text_ui(ui, card, env, jobs, actions);
@@ -615,13 +746,12 @@ fn card_text_ui(
         if free && !remove && !older && !report && replace.is_none() {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| match jobs.chosen {
-                Some(chosen) if card.can_install(env) => {
-                    let mut ticked = chosen.contains(&id);
-                    if ui.checkbox(&mut ticked, "Install").changed() {
-                        actions.push(Action::Choose(id));
-                    }
+                Some(chosen) if card.can_install(env) => choose_ui(ui, id, chosen, actions),
+                _ if card.installed.is_some() => {
+                    more_ui(ui, card, busy, actions);
+                    main_buttons_ui(ui, card, env, busy, actions);
                 }
-                _ => buttons_ui(ui, card, env, busy, actions),
+                _ => {}
             });
         }
     });
@@ -804,7 +934,7 @@ pub fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
             ui.add(
                 egui::ProgressBar::new(part)
                     .text(text)
-                    .desired_width(300.0)
+                    .desired_width(ui.available_width().min(300.0))
                     .corner_radius(0)
                     .fill(look::progress(ui)),
             );
@@ -831,16 +961,25 @@ pub fn job_ui(ui: &mut egui::Ui, job: JobView, actions: &mut Vec<Action>) {
     }
 }
 
-/// The buttons of a card without a job, from right to left; `busy`: another app is being
-/// installed.
-fn buttons_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &mut Vec<Action>) {
+/// The button that opens a card's menu.
+fn more_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Action>) {
+    ui.menu_button(MORE, |ui| menu_ui(ui, card, busy, actions))
+        .response
+        .on_hover_text("More");
+}
+
+/// The buttons of a card without a job beside the menu; `busy`: another app is being installed.
+fn main_buttons_ui(
+    ui: &mut egui::Ui,
+    card: &AppCard,
+    env: &Env,
+    busy: bool,
+    actions: &mut Vec<Action>,
+) {
     let id = card.info.id;
     let Some(installed) = &card.installed else {
         return;
     };
-    ui.menu_button(MORE, |ui| menu_ui(ui, card, busy, actions))
-        .response
-        .on_hover_text("More");
     let main = match installed {
         Installed::Installed { .. } => {
             if ui.button("Start").clicked() {
@@ -1068,7 +1207,7 @@ pub(crate) mod tests {
                     chosen: None,
                 };
                 actions.extend(header_ui(ui, &cards, &env, jobs, false, Place::Apps));
-                actions.extend(hub_ui(ui, &cards, &env, jobs, true));
+                actions.extend(hub_ui(ui, &cards, &env, jobs, Prefs::default()));
             },
             Vec::new(),
         );
@@ -1154,6 +1293,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn tiles_stand_side_by_side_and_a_question_gets_the_whole_width() {
+        let env = env();
+        let installed = || card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+        let mut asking = installed();
+        asking.asking = Some(Question::Report);
+        let cards = [installed(), asking, installed()];
+        let prefs = Prefs {
+            layout: Layout::Tiles,
+            ..Prefs::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(480.0, 600.0))
+            .build_ui_state(
+                move |ui, actions: &mut Vec<Action>| {
+                    actions.extend(hub_ui(ui, &cards, &env, Jobs::default(), prefs));
+                },
+                Vec::new(),
+            );
+        harness.run_steps(3);
+        let updates: Vec<_> = harness
+            .get_all_by_label("Update")
+            .map(|b| b.rect())
+            .collect();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0].top(), updates[1].top());
+        assert!(updates[1].right() < 480.0);
+        assert!(harness.get_by_label("Close").rect().top() > updates[0].bottom());
+        harness.get_all_by_label("Update").next().unwrap().click();
+        harness.run_steps(3);
+        assert_eq!(*harness.state(), [Action::Update(AppId::Musiton)]);
+    }
+
+    #[test]
     fn several_apps_can_be_chosen() {
         let free = card(
             Some(Installed::NotInstalled),
@@ -1177,7 +1349,13 @@ pub(crate) mod tests {
                         chosen: Some(&[AppId::Musiton]),
                         ..Jobs::default()
                     };
-                    actions.extend(hub_ui(ui, std::slice::from_ref(&free), &env, jobs, true));
+                    actions.extend(hub_ui(
+                        ui,
+                        std::slice::from_ref(&free),
+                        &env,
+                        jobs,
+                        Prefs::default(),
+                    ));
                 },
                 Vec::new(),
             );

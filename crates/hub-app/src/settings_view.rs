@@ -356,6 +356,11 @@ fn appearance_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             actions.push(Action::SetPrefs(Prefs { mode, ..prefs }));
         }
     });
+    row(ui, "Apps", "", |ui| {
+        if let Some(layout) = segments(ui, prefs.layout) {
+            actions.push(Action::SetPrefs(Prefs { layout, ..prefs }));
+        }
+    });
     let text = "For main buttons, chosen things and progress";
     row(ui, "Colour", text, |ui| {
         for accent in Accent::ALL.iter().rev() {

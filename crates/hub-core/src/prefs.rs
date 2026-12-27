@@ -96,6 +96,16 @@ impl TextSize {
 }
 
 choice!(
+    /// How the apps are shown.
+    Layout, List {
+        /// One below the other, with all details.
+        List = "list", "List";
+        /// Side by side.
+        Tiles = "tiles", "Tiles";
+    }
+);
+
+choice!(
     /// How often the open hub looks for new builds; it always does so at its start.
     CheckEvery, SixHours {
         /// Every hour.
@@ -153,6 +163,8 @@ pub struct Prefs {
     pub accent: Accent,
     /// Size of the text.
     pub text: TextSize,
+    /// How the apps are shown.
+    pub layout: Layout,
     /// The system draws the title bar, not the hub.
     pub system_frame: bool,
     /// How often to look for new builds.
@@ -177,6 +189,7 @@ impl Default for Prefs {
             mode: Mode::default(),
             accent: Accent::default(),
             text: TextSize::default(),
+            layout: Layout::default(),
             system_frame: false,
             check: CheckEvery::default(),
             messages: true,
@@ -202,6 +215,7 @@ impl Prefs {
             }),
             accent: choice(file, "accent").unwrap_or_default(),
             text: choice(file, "text").unwrap_or_default(),
+            layout: choice(file, "layout").unwrap_or_default(),
             system_frame: yes("system_frame", default.system_frame),
             check: choice(file, "check").unwrap_or_default(),
             messages: yes("messages", default.messages),
@@ -220,6 +234,7 @@ impl Prefs {
             ("look", json!(self.mode.key())),
             ("accent", json!(self.accent.key())),
             ("text", json!(self.text.key())),
+            ("layout", json!(self.layout.key())),
             ("system_frame", json!(self.system_frame)),
             ("check", json!(self.check.key())),
             ("messages", json!(self.messages)),
@@ -256,6 +271,7 @@ mod tests {
         all_different::<Mode>();
         all_different::<Accent>();
         all_different::<TextSize>();
+        all_different::<Layout>();
         all_different::<CheckEvery>();
         all_different::<Keep>();
     }
@@ -266,6 +282,7 @@ mod tests {
             mode: Mode::System,
             accent: Accent::Red,
             text: TextSize::Large,
+            layout: Layout::Tiles,
             system_frame: true,
             check: CheckEvery::Start,
             messages: false,

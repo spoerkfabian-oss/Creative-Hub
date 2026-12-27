@@ -74,6 +74,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Back up and restore the projects and settings of all apps, on request before every update
 - [x] A settings page: look, colour, text size, how often to look for builds, desktop messages, automatic updates, space, state of the hub to copy
 - [x] Recently used projects of all apps, opened in the right app (Ungine, Musiton and Knowlify already write a list that `hub_core::backup` reads)
+- [x] The apps as a list or as tiles, chosen under "Settings" > "Appearance"
 - [ ] One look for the whole suite, chosen in the hub (contract first)
 - [x] "Update automatically", chosen per app
 - [x] Project folders: a game, its songs and notes together, opened with one click

@@ -1253,7 +1253,7 @@ impl eframe::App for HubApp {
                     ),
                     Place::Projects => projects_ui(ui, self.projects.as_ref()),
                     Place::Guide(chapter) => guide_ui(ui, chapter),
-                    Place::Apps => hub_ui(ui, &self.cards, &computer.env, jobs, prefs.available),
+                    Place::Apps => hub_ui(ui, &self.cards, &computer.env, jobs, prefs),
                 }
             })
             .inner;
