@@ -128,6 +128,8 @@ pub enum Action {
     InstallFromBackup,
     /// Copy the state of the hub and all apps.
     CopyOverview,
+    /// Copy the summary of what Timesaver measured.
+    CopyMeasurements,
 }
 
 /// What the window shows.

@@ -6,6 +6,7 @@ pub mod backup;
 pub mod catalog;
 pub mod command;
 pub mod install;
+pub mod measure;
 pub mod package;
 pub mod prefs;
 pub mod projects;

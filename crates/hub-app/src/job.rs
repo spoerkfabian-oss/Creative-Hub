@@ -9,6 +9,7 @@ use hub_core::command::{linux_package, problem, remove_package, setup, uninstall
 use hub_core::install::{
     correct_build_file, uninstaller, Fingerprint, InstallKind, Installed, Record,
 };
+use hub_core::measure;
 use hub_core::package::{check_address, unpack, verify, PackageError};
 use hub_core::release::{expected_sha256, Asset, Release};
 use hub_core::running::{blocking, blocking_setup, Process};
@@ -171,6 +172,8 @@ pub trait System: Send + Sync {
     fn download(&self, url: &str, file: &Path, progress: &Progress) -> Result<(), JobError>;
     /// Runs a program to its end; its exit code (`None` = stopped).
     fn run(&self, command: &CommandLine) -> std::io::Result<Option<i32>>;
+    /// Waits a moment before something is looked at again.
+    fn pause(&self);
 }
 
 /// Installs and starts apps: for real, or made up for the demo. Both take a while: call them
@@ -202,8 +205,44 @@ pub trait Installer: Send + Sync {
     fn system_name(&self) -> String;
     /// Starts the hub's own program without a window when the user logs in, or no longer.
     fn start_with_computer(&self, program: &Path, on: bool) -> std::io::Result<()>;
+    /// Lets the Timesaver with the file `program` measure without a window, or ends that.
+    fn measure(&self, program: &Path, on: bool) -> std::io::Result<()>;
     /// Shows a message on the desktop, if the system can.
     fn tell(&self, title: &str, text: &str);
+}
+
+/// How often it is looked whether Timesaver has ended, with a [`System::pause`] in between.
+const LOOKS: usize = 30;
+
+/// Lets a Timesaver that only measures end, before its files are replaced. Not reported as
+/// [`JobError::Running`]: the user sees no window to close.
+fn stop_measuring(
+    system: &dyn System,
+    computer: &Computer,
+    app: &AppInfo,
+    installed: &Installed,
+) -> Result<(), JobError> {
+    if app.id != AppId::Timesaver {
+        return Ok(());
+    }
+    if let Some(program) = measure::program(installed, computer.env.platform) {
+        // If that fails, it is still among the running programs.
+        let _ = system.run(&measure::stop(program));
+    }
+    for _ in 0..LOOKS {
+        let mut measuring = processes(system)?;
+        measuring.retain(measure::is_measuring);
+        if check_running(computer, app, installed, &measuring).is_ok() {
+            return Ok(());
+        }
+        // It has written everything, but its program ends a moment later.
+        system.pause();
+    }
+    Err(JobError::Other(
+        "Nothing was changed: Timesaver still measures in the background. Switch that off under \
+         Settings, Advanced, then try again"
+            .to_owned(),
+    ))
 }
 
 /// Refuses if `app` runs.
@@ -213,18 +252,32 @@ fn check_closed(
     app: &AppInfo,
     installed: &Installed,
 ) -> Result<(), JobError> {
-    let platform = computer.env.platform;
-    let processes = system.processes().map_err(|e| {
+    check_running(computer, app, installed, &processes(system)?)
+}
+
+/// The running programs.
+fn processes(system: &dyn System) -> Result<Vec<Process>, JobError> {
+    system.processes().map_err(|e| {
         JobError::Other(format!(
             "Nothing was changed: the running programs could not be listed: {e}"
         ))
-    })?;
+    })
+}
+
+/// Refuses if `app` is one of `processes`.
+fn check_running(
+    computer: &Computer,
+    app: &AppInfo,
+    installed: &Installed,
+    processes: &[Process],
+) -> Result<(), JobError> {
+    let platform = computer.env.platform;
     let mut found = None;
     if let Installed::Installed { dir, .. } = installed {
-        found = blocking(app, platform, dir, &processes);
+        found = blocking(app, platform, dir, processes);
         // The folder may be a link; running programs are listed by their real place.
         if let (None, Ok(real)) = (found, dir.canonicalize()) {
-            found = blocking(app, platform, &real, &processes);
+            found = blocking(app, platform, &real, processes);
         }
     }
     let portable = matches!(
@@ -235,7 +288,7 @@ fn check_closed(
         }
     );
     if platform == Platform::Windows && !portable {
-        found = found.or_else(|| blocking_setup(app, &processes));
+        found = found.or_else(|| blocking_setup(app, processes));
     }
     match found {
         Some(_) if app.id == AppId::Hub => Err(JobError::Other(
@@ -247,9 +300,12 @@ fn check_closed(
 }
 
 /// Whether `app` is closed. If that cannot be found out, it counts as closed: the install checks
-/// again and says what is wrong.
+/// again and says what is wrong. A Timesaver that only measures is ended by the install.
 pub fn closed(system: &dyn System, computer: &Computer, app: &AppInfo) -> bool {
-    let answer = check_closed(system, computer, app, &computer.detect(app));
+    let answer = processes(system).and_then(|mut processes| {
+        processes.retain(|p| app.id != AppId::Timesaver || !measure::is_measuring(p));
+        check_running(computer, app, &computer.detect(app), &processes)
+    });
     !matches!(answer, Err(JobError::Running(_)))
 }
 
@@ -301,6 +357,7 @@ pub fn install(
         .filter(|_| app.verified)
         .ok_or_else(|| JobError::Other("There is no download for this system".to_owned()))?;
     check_address(app, asset)?;
+    stop_measuring(system, computer, app, &before)?;
     check_closed(system, computer, app, &before)?;
     let (work, _lock) = computer.lock_work_dir()?.ok_or_else(|| {
         JobError::Other("Another Creative Hub is installing something; please wait".to_owned())
@@ -340,6 +397,7 @@ pub fn remove(
     let (_, _lock) = computer.lock_work_dir()?.ok_or_else(|| {
         JobError::Other("Another Creative Hub is installing something; please wait".to_owned())
     })?;
+    stop_measuring(system, computer, app, &before)?;
     check_closed(system, computer, app, &before)?;
     let code = system
         .run(&command)
@@ -401,6 +459,7 @@ fn install_in(
         let program = app.program(computer.env.platform);
         let new = unpack(&file, &work.join("files"), program)?;
         // The download took a while: the user may have started the app meanwhile.
+        stop_measuring(system, computer, app, before)?;
         check_closed(system, computer, app, before)?;
         progress.begin_install(false)?;
         replace_files(&new, dir, program)
@@ -417,6 +476,7 @@ fn install_in(
             }
         }
         .ok_or_else(|| JobError::Other("This system has no package manager".to_owned()))?;
+        stop_measuring(system, computer, app, before)?;
         check_closed(system, computer, app, before)?;
         progress.begin_install(true)?;
         let code = system
@@ -559,6 +619,8 @@ mod tests {
             }
             Ok(self.code)
         }
+
+        fn pause(&self) {}
     }
 
     fn sha256(bytes: &[u8]) -> String {
@@ -707,6 +769,62 @@ mod tests {
             again.install(&fake, &release).unwrap();
             assert_eq!(again.build(), Some(42));
         }
+    }
+
+    #[test]
+    fn a_timesaver_that_only_measures_ends_before_its_files_are_replaced() {
+        let bench = Bench::new();
+        let timesaver = app(AppId::Timesaver).unwrap();
+        let dir = bench.tmp.path().join("local").join("Timesaver");
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("Timesaver.exe");
+        for file in ["Timesaver.exe", "uninstall.exe"] {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        std::fs::write(dir.join("build.txt"), measure::SINCE.to_string()).unwrap();
+        let process = |args: &[&str]| Process {
+            name: "Timesaver.exe".to_owned(),
+            program: Some(program.clone()),
+            args: args.iter().map(Into::into).collect(),
+        };
+        let fake = |args: &[&str]| Fake {
+            running: Mutex::new(vec![vec![process(args)]]),
+            code: Some(0),
+            ..Fake::default()
+        };
+        // Whoever waits for a closed window need not wait for the measuring.
+        assert!(closed(&fake(&["--collect"]), &bench.computer, timesaver));
+        assert!(!closed(&fake(&[]), &bench.computer, timesaver));
+
+        // It did not end: nothing is changed, and nothing waits for a window to be closed.
+        let stop = measure::stop(program.clone());
+        let stuck = fake(&["--collect"]);
+        let error = remove(&stuck, &bench.computer, timesaver).unwrap_err();
+        assert!(error.to_string().contains("still measures"), "{error}");
+        assert_eq!(*stuck.commands.lock().unwrap(), vec![stop.clone()]);
+
+        // It ends a moment after the command.
+        let ends = || Fake {
+            file: b"setup".to_vec(),
+            running: Mutex::new(vec![vec![process(&["--collect"])], Vec::new()]),
+            code: Some(0),
+            ..Fake::default()
+        };
+        let fake = ends();
+        let _ = remove(&fake, &bench.computer, timesaver);
+        let commands = fake.commands.lock().unwrap();
+        assert_eq!(commands[0], stop);
+        assert!(commands[1].program.ends_with("uninstall.exe"));
+
+        let mut release = release(b"setup");
+        release.assets[0].name = "Timesaver-setup.exe".to_owned();
+        release.assets[0].url = release.assets[0].url.replace("Musiton", "Timesaver");
+        let fake = ends();
+        let _ = install(&fake, &bench.computer, timesaver, &release, &bench.progress);
+        let commands = fake.commands.lock().unwrap();
+        // Before the download, and again after it.
+        assert_eq!(commands[..2], [stop.clone(), stop]);
+        assert!(commands[2].program.ends_with("Timesaver-setup.exe"));
     }
 
     #[test]
