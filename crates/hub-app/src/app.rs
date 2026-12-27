@@ -1622,9 +1622,11 @@ mod tests {
         assert!(app.job.is_none(), "nobody asked");
         remove.iter().for_each(|action| app.execute(action.clone()));
         assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Removing));
-        // The window stays open, and nothing else starts.
+        // The window stays open, and nothing else starts. The answer waits until then.
+        let answers = std::mem::replace(&mut app.rx, mpsc::channel().1);
         let commands = minimized_round(&mut app, true);
         assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        app.rx = answers;
         while app.job.is_some() {
             take_next(&mut app);
         }
@@ -1673,9 +1675,10 @@ mod tests {
             app.cards[0].asking = None;
             app.reply.tx.send(Msg::Closed(id, true)).unwrap();
             app.drain();
-            assert!(app.job.is_some());
             assert!(app.pending.is_empty() && app.cards[0].closing.is_none());
             finish(&mut app);
+            // The job looked at the computer again, so it ran.
+            assert_eq!(app.cards[0].installed, Some(Installed::NotInstalled));
             assert_eq!(app.cards[0].message, None);
             assert_eq!(app.cards[0].skipped, older.then_some(42));
             app.cards[0].installed = Some(portable(Some(41)));
