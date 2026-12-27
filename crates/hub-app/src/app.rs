@@ -78,7 +78,7 @@ pub struct HubApp {
     chosen: Option<Vec<AppId>>,
     /// The newest builds for which the missed ones were asked for.
     listed: HashMap<AppId, u64>,
-    /// Builds that were installed, or tried, without a click: each only once.
+    /// Newest builds whose install was started already: none is started again without a click.
     tried: HashMap<AppId, u64>,
     /// The updated hub has started; this one only closes.
     closing: bool,
@@ -103,6 +103,8 @@ struct Pending {
     new: bool,
     /// The chosen older release and the build not wanted any more (`None` = the newest).
     older: Option<(Release, u64)>,
+    /// Nobody clicked: it was started by [`HubApp::update_by_itself`].
+    auto: bool,
 }
 
 /// Several installs or updates, one after the other.
@@ -110,6 +112,8 @@ struct Pending {
 struct Batch {
     /// The apps are new on this computer.
     new: bool,
+    /// Nobody clicked: these are automatic updates.
+    auto: bool,
     /// Apps still to be updated, in order.
     waiting: Vec<AppId>,
     updated: usize,
@@ -157,6 +161,12 @@ impl HubApp {
             card.skipped = store.settings().skipped(card.info.id);
             card.auto = store.settings().auto(card.info.id);
         }
+        let tried = cards.iter().filter_map(|card| {
+            let store = services.computer.store();
+            let build = store.settings().stopped(card.info.id)?;
+            Some((card.info.id, build))
+        });
+        let tried = tried.collect();
         let system_frame = services.computer.store().settings().system_frame();
         let unanswered = services.computer.checked().count();
         HubApp {
@@ -176,7 +186,7 @@ impl HubApp {
             next_look: 0.0,
             chosen: None,
             listed: HashMap::new(),
-            tried: HashMap::new(),
+            tried,
             closing: false,
             notice: None,
             opened: Instant::now(),
@@ -335,7 +345,7 @@ impl HubApp {
         // An app that waits already may wait for an older build.
         let updates = updates.filter(|c| c.closing.is_none() && c.in_update_all(env));
         let waiting = updates.map(|c| c.info.id).collect();
-        self.start_batch(waiting, false);
+        self.start_batch(waiting, false, false);
     }
 
     /// Installs the chosen apps, one after the other.
@@ -348,11 +358,12 @@ impl HubApp {
         let apps = self.cards.iter().filter(|c| c.can_install(env));
         let apps = apps.map(|c| c.info.id).filter(|id| chosen.contains(id));
         let waiting = apps.collect();
-        self.start_batch(waiting, true);
+        self.start_batch(waiting, true, false);
     }
 
-    /// Installs the newest releases of the apps `waiting`; `new`: they are not installed yet.
-    fn start_batch(&mut self, waiting: Vec<AppId>, new: bool) {
+    /// Installs the newest releases of the apps `waiting`; `new`: they are not installed yet;
+    /// `auto`: nobody clicked.
+    fn start_batch(&mut self, waiting: Vec<AppId>, new: bool, auto: bool) {
         if waiting.is_empty() {
             return;
         }
@@ -360,9 +371,18 @@ impl HubApp {
         self.batch = Some(Batch {
             waiting,
             new,
+            auto,
             ..Batch::default()
         });
         self.next_in_batch();
+    }
+
+    /// Whether an automatic update of `id` runs or waits.
+    fn updates_by_itself(&self, id: AppId) -> bool {
+        let started = self.installing.iter().chain(&self.pending);
+        let batch = self.batch.as_ref();
+        started.into_iter().any(|p| p.id == id && p.auto)
+            || batch.is_some_and(|b| b.auto && b.waiting.contains(&id))
     }
 
     /// Stops the download of `id`, or takes it out of the waiting updates.
@@ -446,6 +466,9 @@ impl HubApp {
                 }
             }
             Action::ChangeAuto(id) => {
+                if self.updates_by_itself(id) {
+                    self.cancel(id);
+                }
                 if let Some(card) = self.card(id) {
                     card.auto = !card.auto;
                     save_auto(self.services.computer.clone(), id);
@@ -510,11 +533,19 @@ impl HubApp {
         let env = &self.services.computer.env;
         let mut news = Vec::new();
         for card in self.cards.iter().chain(&self.own) {
+            let id = card.info.id;
             let Some(build) = card.new_build(env) else {
                 continue;
             };
-            // What is updated without a click needs no message.
-            if self.known.insert(card.info.id, build) != Some(build) && !card.auto {
+            // What is updated without a click needs no message, unless that did not work.
+            let by_itself =
+                card.auto && card.in_update_all(env) && self.tried.get(&id) != Some(&build);
+            let running = self.job.as_ref().is_some_and(|(job, _)| *job == id);
+            let waiting = self.batch.as_ref().is_some_and(|b| b.waiting.contains(&id));
+            if by_itself || running || waiting {
+                continue;
+            }
+            if self.known.insert(id, build) != Some(build) {
                 news.push(format!("{} build {build}", card.info.name));
             }
         }
@@ -573,7 +604,7 @@ impl HubApp {
                 }
             }
         }
-        self.start_batch(waiting, false);
+        self.start_batch(waiting, false, true);
     }
 
     /// Asks once for the builds between the installed and the newest one, to show what is new
@@ -681,7 +712,13 @@ impl HubApp {
         if self.job.is_some() {
             return;
         }
+        // An automatic update that waited stays one.
+        let auto = self.batch.as_ref().is_some_and(|b| b.auto)
+            || self.pending.iter().any(|p| p.id == id && p.auto);
         self.forget_pending(id);
+        if let (None, Some(build)) = (skip, release.version.build) {
+            self.tried.insert(id, build);
+        }
         let (services, reply) = (self.services.clone(), self.reply.clone());
         let Some(card) = self.card(id) else {
             return;
@@ -697,7 +734,12 @@ impl HubApp {
         let progress = Arc::new(Progress::default());
         self.job = Some((id, progress.clone()));
         let older = skip.map(|build| (release.clone(), build));
-        self.installing = Some(Pending { id, new, older });
+        self.installing = Some(Pending {
+            id,
+            new,
+            older,
+            auto,
+        });
         let (installer, computer) = (services.installer, services.computer);
         if id == AppId::Hub {
             update_hub(installer, computer, release, progress, reply);
@@ -1292,6 +1334,84 @@ mod tests {
         while !app.services.computer.store().settings().auto(id) {
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn a_cancelled_update_does_not_start_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.execute(Action::Update(id));
+        finish(&mut app);
+        app.cards[0].installed = Some(portable(Some(41)));
+        app.execute(Action::ChangeAuto(id));
+        assert_eq!(
+            app.pending.len(),
+            1,
+            "the user's own update goes on waiting"
+        );
+        app.execute(Action::Cancel(id));
+        app.update_by_itself();
+        assert!(app.job.is_none() && app.pending.is_empty());
+    }
+
+    #[test]
+    fn switching_automatic_updates_off_stops_the_waiting_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let id = AppId::Musiton;
+        app.execute(Action::ChangeAuto(id));
+        app.tell_news(&egui::Context::default());
+        assert!(app.known.is_empty(), "it will be updated without a click");
+        app.update_by_itself();
+        finish(&mut app);
+        assert!(app.pending[0].auto);
+        app.cards[0].installed = Some(portable(Some(41)));
+        app.tell_news(&egui::Context::default());
+        assert_eq!(app.known.get(&id), Some(&42), "it did not work: told");
+        app.execute(Action::ChangeAuto(id));
+        assert!(app.pending.is_empty() && app.cards[0].closing.is_none());
+    }
+
+    #[test]
+    fn a_refused_install_is_not_started_again_after_a_restart() {
+        /// The user refuses the password.
+        struct Refused;
+        impl Installer for Refused {
+            fn install(
+                &self,
+                _: &Computer,
+                _: &'static AppInfo,
+                _: &Release,
+                progress: &Progress,
+            ) -> Result<(), JobError> {
+                progress.begin_install(true)?;
+                Err(JobError::Other("refused".to_owned()))
+            }
+            fn remove(&self, _: &Computer, _: &'static AppInfo) -> Result<(), JobError> {
+                Ok(())
+            }
+            fn start(&self, _: &Path) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn run_app(&self, _: &Path, _: Option<&Path>) -> std::io::Result<bool> {
+                Ok(true)
+            }
+            fn system_name(&self) -> String {
+                String::new()
+            }
+            fn closed(&self, _: &Computer, _: &AppInfo) -> bool {
+                true
+            }
+            fn tell(&self, _: &str, _: &str) {}
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut first = app(&tmp);
+        first.services.installer = Arc::new(Refused);
+        first.execute(Action::Update(AppId::Musiton));
+        finish(&mut first);
+        let again = app(&tmp);
+        assert_eq!(again.tried.get(&AppId::Musiton), Some(&42));
     }
 
     #[test]

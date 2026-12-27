@@ -11,7 +11,7 @@ use hub_core::report::{report, Facts};
 use hub_core::source::{FetchError, ReleaseSource};
 
 use crate::computer::Computer;
-use crate::job::{Installer, JobError, Progress};
+use crate::job::{Installer, JobError, Progress, Stage};
 
 /// A result from the background.
 #[derive(Debug)]
@@ -112,6 +112,14 @@ pub fn install(
         if let (Ok(()), Some(build)) = (&result, decision.skip) {
             // Not saved means only that "Update all" installs that build after the next start.
             let _ = computer.store().change(|s| s.skip(app.id, build));
+        }
+        // A failed download is worth another try after the next start; asking for the password
+        // again is not.
+        let stopped = matches!(result, Err(JobError::Cancelled))
+            || (result.is_err() && progress.stage() == Stage::Installing);
+        if let (true, None, Some(build)) = (stopped, decision.skip, release.version.build) {
+            // Not saved means only that an automatic update tries it again after the next start.
+            let _ = computer.store().change(|s| s.stop(app.id, build));
         }
         reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::JobDone(app.id, result));
@@ -257,7 +265,7 @@ pub fn write_report(
 }
 
 /// The end of a file that may be long.
-fn end_of(file: &Path) -> std::io::Result<String> {
+pub fn end_of(file: &Path) -> std::io::Result<String> {
     use std::io::{Read, Seek, SeekFrom};
     const MOST: u64 = 16_000;
     let mut file = std::fs::File::open(file)?;

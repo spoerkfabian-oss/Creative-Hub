@@ -88,7 +88,11 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     card also shows what was new in the missed ones. A full check costs at most two requests per app.
 18. "Start" keeps what the app writes to its error output in the private download folder
     (`output-<app>.txt`, replaced at every start). A problem report is built from it on a worker
-    (`hub_core::report`), with the home folder shown as `~`. Nothing is sent.
-19. Automatic updates go through the normal batch; each build is tried only once per run of the hub.
+    (`hub_core::report`), with the home folder shown as `~`. Nothing is sent. While the hub is open
+    it shortens the file to its end once it is longer than 1 MB.
+19. Automatic updates go through the normal batch. No build is started by itself after somebody or
+    something started it before in this run; one that was cancelled or whose installer failed is
+    remembered (`stopped` in the settings) and not tried again after a restart either. A failed or
+    waiting automatic update is reported like any new build.
 20. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

@@ -548,7 +548,8 @@ fn card_text_ui(
             ui.separator();
             ui.label(status_text(status));
         }
-        if card.auto {
+        // A folder chosen by hand is only updated with a click.
+        if card.auto && card.can_go_back() {
             ui.separator();
             ui.weak("Updates by itself");
         }
@@ -794,7 +795,8 @@ fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
             Action::ShowOlder(id),
         ),
         (
-            card.can_go_back(),
+            // Whoever switched it on can always switch it off again.
+            card.auto || card.can_go_back(),
             true,
             if card.auto {
                 "Do not update automatically"
@@ -988,6 +990,7 @@ pub(crate) mod tests {
                 "Older builds…",
                 "All versions",
                 "Update automatically",
+                "Do not update automatically",
                 "Report a problem…",
                 "Remove…",
             ]
@@ -1132,7 +1135,14 @@ pub(crate) mod tests {
         let harness = run(vec![card.clone()], Some("Update automatically"));
         assert_eq!(harness.state(), &vec![Action::ChangeAuto(AppId::Musiton)]);
         card.auto = true;
-        run(vec![card], None).get_by_label("Updates by itself");
+        run(vec![card.clone()], None).get_by_label("Updates by itself");
+        // In a folder chosen by hand it does nothing, but it can still be switched off.
+        if let Some(Installed::Installed { kind, .. }) = &mut card.installed {
+            *kind = InstallKind::ChosenFolder;
+        }
+        let harness = run(vec![card], Some("Do not update automatically"));
+        assert!(harness.query_by_label("Updates by itself").is_none());
+        assert_eq!(harness.state(), &vec![Action::ChangeAuto(AppId::Musiton)]);
     }
 
     #[test]

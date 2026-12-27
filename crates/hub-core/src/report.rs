@@ -54,9 +54,26 @@ pub fn report(facts: &Facts<'_>) -> String {
     }
     text += "What I did before it happened: ";
     match facts.home.filter(|h| h.len() > 1) {
-        Some(home) => text.replace(home, "~"),
+        Some(home) => hide(text, home),
         None => text,
     }
+}
+
+/// `text` with every spelling of the folder `home` replaced by `~`: programs also write Windows
+/// paths with doubled or forward slashes, or in other case.
+fn hide(mut text: String, home: &str) -> String {
+    for home in [
+        home.replace('\\', r"\\"),
+        home.replace('\\', "/"),
+        home.to_owned(),
+    ] {
+        let home = home.to_ascii_lowercase();
+        // Lower case letters of ASCII take as many bytes, so the places are the same.
+        while let Some(at) = text.to_ascii_lowercase().find(&home) {
+            text.replace_range(at..at + home.len(), "~");
+        }
+    }
+    text
 }
 
 /// How an app was installed.
@@ -108,5 +125,11 @@ mod tests {
         };
         let text = report(&quiet);
         assert!(!text.contains("Message") && !text.contains("output"));
+    }
+
+    #[test]
+    fn every_spelling_of_the_home_folder_is_hidden() {
+        let text = r#"C:\Users\Änna\a "C:\\Users\\Änna\\b" c:/users/Änna/c"#;
+        assert_eq!(hide(text.to_owned(), r"C:\Users\Änna"), r#"~\a "~\\b" ~/c"#);
     }
 }

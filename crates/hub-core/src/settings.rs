@@ -23,6 +23,8 @@ pub struct Settings {
     skipped: BTreeMap<&'static str, u64>,
     /// Apps that are updated without a click.
     auto: BTreeSet<&'static str>,
+    /// Builds whose install the user stopped or that could not be installed.
+    stopped: BTreeMap<&'static str, u64>,
     light: bool,
     system_frame: bool,
 }
@@ -90,6 +92,17 @@ impl Settings {
         }
     }
 
+    /// The build of `id` whose install was stopped or failed: it is not started again without a
+    /// click.
+    pub fn stopped(&self, id: AppId) -> Option<u64> {
+        self.stopped.get(id.key()).copied()
+    }
+
+    /// Remembers that the install of `build` of `id` was stopped or failed.
+    pub fn stop(&mut self, id: AppId, build: u64) {
+        self.stopped.insert(id.key(), build);
+    }
+
     /// Whether the user chose the light look instead of the dark one.
     pub fn light(&self) -> bool {
         self.light
@@ -137,6 +150,9 @@ impl Settings {
             if let Some(build) = app["skipped"].as_u64() {
                 settings.skip(id, build);
             }
+            if let Some(build) = app["stopped"].as_u64() {
+                settings.stop(id, build);
+            }
             let number = |key: &str| app["installed"][key].as_u64();
             if let (Some(build), Some(size), Some(modified)) =
                 (number("build"), number("size"), number("modified"))
@@ -172,6 +188,9 @@ impl Settings {
             }
             if let Some(build) = self.skipped(id) {
                 app.insert("skipped".to_owned(), json!(build));
+            }
+            if let Some(build) = self.stopped(id) {
+                app.insert("stopped".to_owned(), json!(build));
             }
             if !app.is_empty() {
                 apps.insert(id.key().to_owned(), Value::Object(app));
@@ -297,6 +316,7 @@ mod tests {
                 s.set_light(true);
                 s.change_frame();
                 s.change_auto(AppId::Musiton);
+                s.stop(AppId::Musiton, 43);
             })
             .unwrap();
         let again = Store::load(file.clone());
@@ -305,6 +325,7 @@ mod tests {
         assert!(again.settings().light());
         assert!(again.settings().system_frame());
         assert!(again.settings().auto(AppId::Musiton));
+        assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();
