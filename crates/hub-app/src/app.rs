@@ -15,6 +15,7 @@ use hub_core::projects::Project;
 use hub_core::release::Release;
 use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
+use trace_client::{frame_mark, zone};
 
 use crate::computer::Computer;
 use crate::guide::guide_ui;
@@ -33,7 +34,7 @@ use crate::worker::{
     count_space, forget_backup_folder, install, list_builds, locate, look_closed, look_for_backups,
     look_for_projects, open_backup, read_measurements, refresh, remove, save_auto, save_prefs,
     save_told, start, start_with_computer, tell, update_hub, write_overview, write_report,
-    Decision, FolderPicker, Msg, Reply, Wanted,
+    Decision, FolderPicker, Msg, Reply, Wanted, NOT_MEASURED,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -700,6 +701,13 @@ impl HubApp {
             Action::ShowBackup(file) => open_backup(file, self.reply.clone()),
             Action::CloseBackup => self.open = None,
             Action::BringBack(folder) => self.bring_back(folder.as_deref()),
+            Action::OpenMeasurements => {
+                let file = measure::summary(&self.services.computer.dirs);
+                match file.as_deref().and_then(Path::parent) {
+                    Some(folder) if folder.is_dir() => self.open(folder),
+                    _ => self.notice = Some(NOT_MEASURED.to_owned()),
+                }
+            }
             Action::CopyMeasurements => {
                 let computer = self.services.computer.clone();
                 read_measurements(computer, self.reply.clone());
@@ -1141,12 +1149,13 @@ impl HubApp {
     }
 
     /// Lets Timesaver measure if the user wants that, also again after an update of Timesaver:
-    /// the install ends the measuring, and nothing may start it before the install is over.
+    /// the install ends the measuring, and nothing may start it before all installs are over.
     fn keep_measuring(&mut self) {
         const ID: AppId = AppId::Timesaver;
         let busy = self.closing
-            || self.job.as_ref().is_some_and(|(id, _)| *id == ID)
-            || self.pending.iter().any(|p| p.id == ID);
+            || self.job.is_some()
+            || !self.pending.is_empty()
+            || self.batch.as_ref().is_some_and(|b| !b.waiting.is_empty());
         let platform = self.services.computer.env.platform;
         let card = self.cards.iter().find(|c| c.info.id == ID);
         let installed = card.and_then(|c| c.installed.as_ref());
@@ -1238,10 +1247,14 @@ impl HubApp {
 impl eframe::App for HubApp {
     /// Called before every `ui`, and alone while the window is minimized.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        zone!("Results");
         self.step(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // It ends the frame before this one.
+        frame_mark!();
+        zone!("Window");
         show_in(self.prefs().language);
         let ctx = ui.ctx().clone();
         if self.job.is_some() {
@@ -1387,7 +1400,7 @@ mod tests {
             Ok(())
         }
 
-        fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+        fn measure(&self, _: Option<&Path>, _: bool) -> std::io::Result<()> {
             Ok(())
         }
 
@@ -1437,7 +1450,7 @@ mod tests {
             Ok(())
         }
 
-        fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+        fn measure(&self, _: Option<&Path>, _: bool) -> std::io::Result<()> {
             Ok(())
         }
 
@@ -1487,7 +1500,7 @@ mod tests {
             Ok(())
         }
 
-        fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+        fn measure(&self, _: Option<&Path>, _: bool) -> std::io::Result<()> {
             Ok(())
         }
 
@@ -1846,7 +1859,7 @@ mod tests {
                 Ok(())
             }
 
-            fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+            fn measure(&self, _: Option<&Path>, _: bool) -> std::io::Result<()> {
                 Ok(())
             }
 
@@ -2031,7 +2044,8 @@ mod tests {
             Ok(())
         }
 
-        fn measure(&self, program: &Path, on: bool) -> std::io::Result<()> {
+        fn measure(&self, program: Option<&Path>, on: bool) -> std::io::Result<()> {
+            let program = program.unwrap();
             let args = vec![on.to_string().into()];
             self.0.send((program.to_owned(), args)).unwrap();
             Ok(())
@@ -2084,17 +2098,25 @@ mod tests {
         expect(&mut app, Some("true"));
         expect(&mut app, None);
         // The install ends the measuring; afterwards it goes on.
-        app.job = Some((AppId::Timesaver, Arc::new(Progress::default())));
-        expect(&mut app, None);
-        assert!(!app.measuring);
+        // Not while the next app is installed: that holds the lock of the working folder.
+        for id in [AppId::Timesaver, AppId::Musiton] {
+            app.job = Some((id, Arc::new(Progress::default())));
+            expect(&mut app, None);
+            assert!(!app.measuring);
+        }
         app.job = None;
         expect(&mut app, Some("true"));
-        app.set_prefs(Prefs::default());
+        app.set_prefs(Prefs {
+            measure: false,
+            ..on
+        });
         expect(&mut app, Some("false"));
         assert!(!app.measuring);
 
-        // What was measured is copied.
-        for (text, notice) in [(None, "Nothing was measured yet"), (Some("fast"), COPIED)] {
+        // Nothing to open or to copy yet; then what was measured is copied.
+        app.execute(Action::OpenMeasurements);
+        assert_eq!(app.notice.as_deref(), Some(NOT_MEASURED));
+        for (text, notice) in [(None, NOT_MEASURED), (Some("fast"), COPIED)] {
             if let Some(text) = text {
                 let folder = tmp.path().join("TimesaverRecordings");
                 std::fs::create_dir(&folder).unwrap();

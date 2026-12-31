@@ -8,13 +8,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use hub_core::backup::UserDirs;
-use hub_core::catalog::{AppInfo, Platform};
-use hub_core::command::{desktop_message, linux_autostart, windows_autostart, CommandLine};
-use hub_core::measure::{stop, START};
+use hub_core::catalog::{AppId, AppInfo, Platform};
+use hub_core::command::{
+    desktop_message, linux_autostart, windows_autostart, AtLogin, CommandLine, HUB_AT_LOGIN,
+    MEASURING_AT_LOGIN,
+};
+use hub_core::measure::{program, stop, START};
 use hub_core::release::Release;
 use hub_core::running::Process;
 
-use crate::background::ARG;
 use crate::computer::Computer;
 use crate::job::{closed, install, remove, system_root, Installer, JobError, Progress, System};
 use crate::worker::end_of;
@@ -169,12 +171,13 @@ fn launch(program: &Path, args: &[OsString], output: Stdio) -> std::io::Result<C
     run.spawn()
 }
 
-/// Writes or deletes the hub's entry in `dir`, the folder of what a Linux desktop starts.
-fn set_autostart(dir: &Path, program: &Path, on: bool) -> std::io::Result<()> {
-    let file = dir.join("creative-hub.desktop");
+/// Writes or deletes the entry of `what` in `dir`, the folder of what a Linux desktop starts.
+fn set_autostart(dir: &Path, what: &AtLogin, program: &Path, on: bool) -> std::io::Result<()> {
+    let file = dir.join(what.file);
     if on {
-        let text = linux_autostart(program, ARG);
-        let text = text.ok_or_else(|| std::io::Error::other("the hub's folder has an odd name"))?;
+        let text = linux_autostart(what, program);
+        let text =
+            text.ok_or_else(|| std::io::Error::other("the program's folder has an odd name"))?;
         std::fs::create_dir_all(dir)?;
         return std::fs::write(file, text);
     }
@@ -182,6 +185,38 @@ fn set_autostart(dir: &Path, program: &Path, on: bool) -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
+}
+
+impl RealSystem {
+    /// Starts `program` as `what` when the user logs in, or no longer.
+    fn at_login(&self, what: &AtLogin, program: &Path, on: bool) -> std::io::Result<()> {
+        let refused = |text: &str| std::io::Error::other(text);
+        if Platform::current() == Platform::Windows {
+            let command = windows_autostart(what, on.then_some(program), &system_root());
+            // What is not there cannot be deleted, and that is fine.
+            return match self.run(&command)? {
+                Some(0) => Ok(()),
+                _ if !on => Ok(()),
+                _ => Err(refused("Windows refused it")),
+            };
+        }
+        let dir = UserDirs::detect().config;
+        let dir = dir.ok_or_else(|| refused("your home folder is unknown"))?;
+        set_autostart(&dir.join("autostart"), what, program, on)
+    }
+
+    /// Takes the start of the measuring at login back if `app` can no longer do it.
+    fn forget_measuring(&self, computer: &Computer, app: &AppInfo) {
+        if cannot_measure(computer, app) {
+            // An entry that stays without its program does nothing.
+            let _ = self.at_login(&MEASURING_AT_LOGIN, Path::new(""), false);
+        }
+    }
+}
+
+/// `app` is a Timesaver that is gone, or an older one: that would open a window at login.
+fn cannot_measure(computer: &Computer, app: &AppInfo) -> bool {
+    app.id == AppId::Timesaver && program(&computer.detect(app), computer.env.platform).is_none()
 }
 
 impl Installer for RealSystem {
@@ -192,11 +227,15 @@ impl Installer for RealSystem {
         release: &Release,
         progress: &Progress,
     ) -> Result<(), JobError> {
-        install(self, computer, app, release, progress)
+        let result = install(self, computer, app, release, progress);
+        self.forget_measuring(computer, app);
+        result
     }
 
     fn remove(&self, computer: &Computer, app: &'static AppInfo) -> Result<(), JobError> {
-        remove(self, computer, app)
+        let result = remove(self, computer, app);
+        self.forget_measuring(computer, app);
+        result
     }
 
     fn closed(&self, computer: &Computer, app: &AppInfo) -> bool {
@@ -250,29 +289,26 @@ impl Installer for RealSystem {
     }
 
     fn start_with_computer(&self, program: &Path, on: bool) -> std::io::Result<()> {
-        let refused = |text: &str| std::io::Error::other(text);
-        if Platform::current() == Platform::Windows {
-            let command = windows_autostart(on.then_some((program, ARG)), &system_root());
-            // What is not there cannot be deleted, and that is fine.
-            return match self.run(&command)? {
-                Some(0) => Ok(()),
-                _ if !on => Ok(()),
-                _ => Err(refused("Windows refused it")),
-            };
-        }
-        let dir = UserDirs::detect().config;
-        let dir = dir.ok_or_else(|| refused("your home folder is unknown"))?;
-        set_autostart(&dir.join("autostart"), program, on)
+        self.at_login(&HUB_AT_LOGIN, program, on)
     }
 
-    fn measure(&self, program: &Path, on: bool) -> std::io::Result<()> {
+    fn measure(&self, program: Option<&Path>, on: bool) -> std::io::Result<()> {
+        // Then also programs that start before the hub does are measured. Taken back even if
+        // Timesaver was removed without the hub.
+        let noted = match program {
+            None if on => return Ok(()),
+            program => self.at_login(&MEASURING_AT_LOGIN, program.unwrap_or(Path::new("")), on),
+        };
+        let Some(program) = program else {
+            return noted;
+        };
         if on {
             let mut child = launch(program, &[START.into()], Stdio::null())?;
             std::thread::spawn(move || child.wait());
-            return Ok(());
+            return noted;
         }
         match self.run(&stop(program.to_path_buf()))? {
-            Some(0) => Ok(()),
+            Some(0) => noted,
             _ => Err(std::io::Error::other("Timesaver reported a problem")),
         }
     }
@@ -286,6 +322,9 @@ impl Installer for RealSystem {
 
 #[cfg(test)]
 mod tests {
+    use hub_core::install::Env;
+    use hub_core::measure::SINCE;
+
     use super::*;
 
     #[test]
@@ -293,12 +332,39 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("autostart");
         let program = Path::new("/opt/creative-hub/creative-hub");
-        set_autostart(&dir, program, false).unwrap();
-        set_autostart(&dir, program, true).unwrap();
+        set_autostart(&dir, &HUB_AT_LOGIN, program, false).unwrap();
+        set_autostart(&dir, &HUB_AT_LOGIN, program, true).unwrap();
         let text = std::fs::read_to_string(dir.join("creative-hub.desktop")).unwrap();
-        assert!(text.contains("creative-hub\" --background\n"));
-        set_autostart(&dir, program, false).unwrap();
+        let arg = crate::background::ARG;
+        assert!(text.contains(&format!("creative-hub\" {arg}\n")));
+        set_autostart(&dir, &MEASURING_AT_LOGIN, program, true).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        for what in [&HUB_AT_LOGIN, &MEASURING_AT_LOGIN] {
+            set_autostart(&dir, what, program, false).unwrap();
+        }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn only_a_timesaver_that_can_do_it_measures_at_login() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Timesaver");
+        std::fs::create_dir(&dir).unwrap();
+        let env = Env {
+            platform: Platform::Windows,
+            local_app_data: Some(tmp.path().to_owned()),
+            ..Env::detect()
+        };
+        let computer = Computer::new(env, None, tmp.path().join("settings.json"));
+        let app = |id| hub_core::catalog::app(id).unwrap();
+        let timesaver = app(AppId::Timesaver);
+        assert!(cannot_measure(&computer, timesaver), "not installed");
+        std::fs::write(dir.join("Timesaver.exe"), "").unwrap();
+        for (build, cannot) in [(SINCE - 1, true), (SINCE, false)] {
+            std::fs::write(dir.join("build.txt"), build.to_string()).unwrap();
+            assert_eq!(cannot_measure(&computer, timesaver), cannot);
+        }
+        assert!(!cannot_measure(&computer, app(AppId::Musiton)));
     }
 
     #[test]

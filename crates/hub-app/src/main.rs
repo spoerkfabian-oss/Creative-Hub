@@ -216,7 +216,17 @@ fn run() -> anyhow::Result<()> {
         }
         real_services()?
     };
-    let system_frame = services.computer.store().settings().prefs().system_frame;
+    let prefs = services.computer.store().settings().prefs();
+    let measured = (prefs.measure && !args.demo).then(|| {
+        let build = services.computer.hub.as_ref().map(|h| h.build);
+        let build = build.map_or(String::new(), |b| b.to_string());
+        trace_client::set_program("Creative Hub", &build);
+        // Without it the hub works as always.
+        let session = trace_client::Session::live().ok()?;
+        session.handle().register_thread("Window");
+        Some(session)
+    });
+    let system_frame = prefs.system_frame;
     let (after_tx, after_rx) = mpsc::channel();
     let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
     let screenshot = args.screenshot.clone();
@@ -250,6 +260,10 @@ fn run() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("the window could not be opened: {e}"))?;
     drop(window);
+    if let Some(session) = measured.flatten() {
+        // Lost measurements do no harm.
+        let _ = session.finish();
+    }
     if !args.demo && after_rx.try_recv().is_ok_and(|wanted| wanted()) {
         std::process::Command::new(program)
             .arg(background::ARG)

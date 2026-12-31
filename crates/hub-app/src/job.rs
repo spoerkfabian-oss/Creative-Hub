@@ -205,8 +205,9 @@ pub trait Installer: Send + Sync {
     fn system_name(&self) -> String;
     /// Starts the hub's own program without a window when the user logs in, or no longer.
     fn start_with_computer(&self, program: &Path, on: bool) -> std::io::Result<()>;
-    /// Lets the Timesaver with the file `program` measure without a window, or ends that.
-    fn measure(&self, program: &Path, on: bool) -> std::io::Result<()>;
+    /// Lets the Timesaver with the file `program` measure without a window, now and whenever the
+    /// user logs in, or ends that. `None`: no Timesaver that can do it is installed.
+    fn measure(&self, program: Option<&Path>, on: bool) -> std::io::Result<()>;
     /// Shows a message on the desktop, if the system can.
     fn tell(&self, title: &str, text: &str);
 }

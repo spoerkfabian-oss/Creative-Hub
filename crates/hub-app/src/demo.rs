@@ -98,7 +98,7 @@ impl Installer for DemoInstaller {
         Ok(())
     }
 
-    fn measure(&self, _: &Path, _: bool) -> std::io::Result<()> {
+    fn measure(&self, _: Option<&Path>, _: bool) -> std::io::Result<()> {
         Ok(())
     }
 

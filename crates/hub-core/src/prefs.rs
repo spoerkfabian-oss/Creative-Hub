@@ -213,7 +213,7 @@ impl Default for Prefs {
             save_first: false,
             background: false,
             autostart: false,
-            measure: false,
+            measure: true,
         }
     }
 }
@@ -241,7 +241,8 @@ impl Prefs {
             save_first: yes("backup_before_update", default.save_first),
             background: yes("background", default.background),
             autostart: yes("autostart", default.autostart),
-            measure: yes("measure", default.measure),
+            // Build 18 wrote "measure": there it was off until somebody switched it on.
+            measure: yes("measure_apps", default.measure),
         }
     }
 
@@ -262,7 +263,7 @@ impl Prefs {
             ("backup_before_update", json!(self.save_first)),
             ("background", json!(self.background)),
             ("autostart", json!(self.autostart)),
-            ("measure", json!(self.measure)),
+            ("measure_apps", json!(self.measure)),
         ] {
             file.insert(key.to_owned(), value);
         }
@@ -329,7 +330,7 @@ mod tests {
             save_first: true,
             background: true,
             autostart: true,
-            measure: true,
+            measure: false,
         };
         let mut file = Map::new();
         prefs.write(&mut file);
@@ -338,6 +339,7 @@ mod tests {
             Prefs::parse(&json!({"look": 3, "accent": "x", "messages": "no"})),
             Prefs::default()
         );
+        assert!(Prefs::parse(&json!({"measure": false})).measure);
         let old = Prefs::parse(&json!({"light": true}));
         assert_eq!(old.mode, Mode::Light);
     }

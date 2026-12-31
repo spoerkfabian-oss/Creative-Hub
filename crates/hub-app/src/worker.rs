@@ -433,11 +433,11 @@ pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, on: bool,
     std::thread::spawn(move || {
         let installed = app_info(AppId::Timesaver).map(|app| computer.detect(app));
         let program = installed.and_then(|i| measure::program(&i, computer.env.platform));
-        // Another hub may be replacing Timesaver's files; then it measures from the next look on.
+        // Another hub may be replacing Timesaver's files; that one goes on with the measuring.
         if on && matches!(computer.lock_work_dir(), Ok(None)) {
             return;
         }
-        let done = program.map_or(Ok(()), |p| installer.measure(&p, on));
+        let done = installer.measure(program.as_deref(), on);
         if let Err(e) = done {
             let what = if on { "started" } else { "ended" };
             let text = format!("Measuring in the background could not be {what}: {e}");
@@ -446,6 +446,9 @@ pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, on: bool,
     });
 }
 
+/// What the window says while there are no measurements.
+pub const NOT_MEASURED: &str = "Nothing was measured yet";
+
 /// Reads the summary of what Timesaver measured, to copy it.
 pub fn read_measurements(computer: Arc<Computer>, reply: Reply) {
     std::thread::spawn(move || {
@@ -453,7 +456,7 @@ pub fn read_measurements(computer: Arc<Computer>, reply: Reply) {
         let text = file.and_then(|file| std::fs::read_to_string(file).ok());
         reply.send(match text.filter(|t| !t.trim().is_empty()) {
             Some(text) => Msg::Copy(text),
-            None => Msg::Notice("Nothing was measured yet".to_owned()),
+            None => Msg::Notice(NOT_MEASURED.to_owned()),
         });
     });
 }
