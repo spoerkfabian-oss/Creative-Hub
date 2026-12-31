@@ -428,19 +428,50 @@ pub fn start_with_computer(
     });
 }
 
-/// Lets the installed Timesaver measure without a window, if it can, or ends that.
-pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, on: bool, reply: Reply) {
+/// The installed Timesaver, if it can measure without a window.
+fn collector(computer: &Computer) -> Option<PathBuf> {
+    let installed = computer.detect(app_info(AppId::Timesaver)?);
+    measure::program(&installed, computer.env.platform)
+}
+
+/// Lets the installed Timesaver measure without a window, if it can.
+pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, reply: Reply) {
     std::thread::spawn(move || {
-        let installed = app_info(AppId::Timesaver).map(|app| computer.detect(app));
-        let program = installed.and_then(|i| measure::program(&i, computer.env.platform));
+        let Some(program) = collector(&computer) else {
+            return;
+        };
         // Another hub may be replacing Timesaver's files; that one goes on with the measuring.
-        if on && matches!(computer.lock_work_dir(), Ok(None)) {
+        if matches!(computer.lock_work_dir(), Ok(None)) {
             return;
         }
-        let done = installer.measure(program.as_deref(), on);
-        if let Err(e) = done {
-            let what = if on { "started" } else { "ended" };
-            let text = format!("Measuring in the background could not be {what}: {e}");
+        if let Err(e) = installer.measure(&program, true) {
+            let text = format!("Measuring in the background could not be started: {e}");
+            reply.send(Msg::Notice(text));
+        }
+    });
+}
+
+/// Tells Timesaver whether the user wants to be measured, also for its own window; ends a running
+/// measurement if not.
+pub fn allow_measuring(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    prefs: Arc<Mutex<Prefs>>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let (on, noted) = {
+            let _one_at_a_time = computer.store();
+            // Read only now, so the last of quick clicks counts.
+            let on = prefs.lock().unwrap_or_else(PoisonError::into_inner).measure;
+            (on, measure::allow(&computer.dirs, on))
+        };
+        let ended = match collector(&computer) {
+            Some(program) if !on => installer.measure(&program, false).and(noted),
+            _ => noted,
+        };
+        if let Err(e) = ended {
+            let text = format!("Measuring in the background could not be changed: {e}");
             reply.send(Msg::Notice(text));
         }
     });

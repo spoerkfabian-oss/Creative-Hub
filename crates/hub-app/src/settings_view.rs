@@ -602,8 +602,8 @@ fn storage_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
 
 fn advanced_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let prefs = shown.prefs;
-    let text = "Timesaver watches how smoothly your open apps run, as long as the computer is on. \
-                Nothing leaves it.";
+    let text = "Once you start an app here, Timesaver watches how smoothly your open apps run. \
+                Nothing leaves the computer.";
     if switch_row(ui, "Measure in the background", text, prefs.measure) {
         actions.push(Action::SetPrefs(Prefs {
             measure: !prefs.measure,
