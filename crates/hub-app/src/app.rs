@@ -15,6 +15,7 @@ use hub_core::projects::Project;
 use hub_core::release::Release;
 use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
+use trace_client::{frame_mark, zone};
 
 use crate::computer::Computer;
 use crate::guide::guide_ui;
@@ -33,7 +34,7 @@ use crate::worker::{
     count_space, forget_backup_folder, install, list_builds, locate, look_closed, look_for_backups,
     look_for_projects, open_backup, read_measurements, refresh, remove, save_auto, save_prefs,
     save_told, start, start_with_computer, tell, update_hub, write_overview, write_report,
-    Decision, FolderPicker, Msg, Reply, Wanted,
+    Decision, FolderPicker, Msg, Reply, Wanted, NOT_MEASURED,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -107,6 +108,8 @@ pub struct HubApp {
     unanswered: usize,
     /// New builds the user knows of: seen in the window or told on the desktop.
     known: HashMap<AppId, u64>,
+    /// The user started an app from here, so Timesaver measures from then on.
+    app_started: bool,
     /// Timesaver was asked to measure without a window.
     measuring: bool,
     /// The user's choices; shared with the thread that saves them.
@@ -231,6 +234,7 @@ impl HubApp {
             last_check: 0.0,
             unanswered,
             known,
+            app_started: false,
             measuring: false,
             prefs: Arc::new(Mutex::new(prefs)),
             place: Place::Apps,
@@ -700,6 +704,13 @@ impl HubApp {
             Action::ShowBackup(file) => open_backup(file, self.reply.clone()),
             Action::CloseBackup => self.open = None,
             Action::BringBack(folder) => self.bring_back(folder.as_deref()),
+            Action::OpenMeasurements => {
+                let file = measure::summary(&self.services.computer.dirs);
+                match file.as_deref().and_then(Path::parent) {
+                    Some(folder) if folder.is_dir() => self.open(folder),
+                    _ => self.notice = Some(NOT_MEASURED.to_owned()),
+                }
+            }
             Action::CopyMeasurements => {
                 let computer = self.services.computer.clone();
                 read_measurements(computer, self.reply.clone());
@@ -780,8 +791,10 @@ impl HubApp {
             let reply = self.reply.clone();
             start_with_computer(services.installer, program, prefs.autostart, reply);
         }
-        if before.measure && !prefs.measure {
-            self.set_measuring(false);
+        if before.measure != prefs.measure {
+            let services = self.services.clone();
+            let (prefs, reply) = (self.prefs.clone(), self.reply.clone());
+            worker::allow_measuring(services.installer, services.computer, prefs, reply);
         }
         save_prefs(self.services.computer.clone(), self.prefs.clone());
     }
@@ -1095,9 +1108,14 @@ impl HubApp {
         };
         if let Some(Installed::Installed { dir, .. }) = &card.installed {
             let program = dir.join(card.info.program(platform));
+            let info = card.info;
             card.message = None;
             let (installer, computer) = (services.installer, services.computer);
-            start(installer, computer, card.info, program, args, reply);
+            self.app_started = true;
+            // Asked again each time: a second one ends at once.
+            self.measuring = false;
+            self.keep_measuring();
+            start(installer, computer, info, program, args, reply);
             return true;
         }
         false
@@ -1140,29 +1158,25 @@ impl HubApp {
         self.guard_close(ctx);
     }
 
-    /// Lets Timesaver measure if the user wants that, also again after an update of Timesaver:
-    /// the install ends the measuring, and nothing may start it before the install is over.
+    /// Lets Timesaver measure once an app was started here (owner: not with the computer), if the
+    /// user wants that, also again after an update of Timesaver:
+    /// the install ends the measuring, and nothing may start it before all installs are over.
     fn keep_measuring(&mut self) {
         const ID: AppId = AppId::Timesaver;
         let busy = self.closing
-            || self.job.as_ref().is_some_and(|(id, _)| *id == ID)
-            || self.pending.iter().any(|p| p.id == ID);
+            || self.job.is_some()
+            || !self.pending.is_empty()
+            || self.batch.as_ref().is_some_and(|b| !b.waiting.is_empty());
         let platform = self.services.computer.env.platform;
         let card = self.cards.iter().find(|c| c.info.id == ID);
         let installed = card.and_then(|c| c.installed.as_ref());
         let able = installed.is_some_and(|i| measure::program(i, platform).is_some());
-        let wanted = self.prefs().measure && able && !busy;
+        let wanted = self.app_started && self.prefs().measure && able && !busy;
         if wanted && !self.measuring {
-            self.set_measuring(true);
+            let services = self.services.clone();
+            worker::measure(services.installer, services.computer, self.reply.clone());
         }
         self.measuring = wanted;
-    }
-
-    /// Asks Timesaver to measure, or to end that.
-    fn set_measuring(&self, on: bool) {
-        let services = self.services.clone();
-        let reply = self.reply.clone();
-        worker::measure(services.installer, services.computer, on, reply);
     }
 
     /// Keeps the window open while files are being replaced; a download just stops.
@@ -1238,10 +1252,14 @@ impl HubApp {
 impl eframe::App for HubApp {
     /// Called before every `ui`, and alone while the window is minimized.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        zone!("Results");
         self.step(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // It ends the frame before this one.
+        frame_mark!();
+        zone!("Window");
         show_in(self.prefs().language);
         let ctx = ui.ctx().clone();
         if self.job.is_some() {
@@ -2081,23 +2099,43 @@ mod tests {
         app.set_prefs(on);
         assert!(!app.measuring, "nobody knows yet whether it is installed");
         app.cards[0].installed = Some(app.services.computer.detect(timesaver));
-        expect(&mut app, Some("true"));
+        expect(&mut app, None);
+        // Not before the user starts an app; then each time.
+        for _ in 0..2 {
+            assert!(app.start_app(AppId::Timesaver, Vec::new()));
+            // The app itself and the measuring, in any order.
+            let both = [(); 2].map(|()| started.recv().unwrap().1);
+            assert!(both.contains(&vec!["true".into()]), "{both:?}");
+        }
         expect(&mut app, None);
         // The install ends the measuring; afterwards it goes on.
-        app.job = Some((AppId::Timesaver, Arc::new(Progress::default())));
-        expect(&mut app, None);
-        assert!(!app.measuring);
+        // Not while the next app is installed: that holds the lock of the working folder.
+        for id in [AppId::Timesaver, AppId::Musiton] {
+            app.job = Some((id, Arc::new(Progress::default())));
+            expect(&mut app, None);
+            assert!(!app.measuring);
+        }
         app.job = None;
         expect(&mut app, Some("true"));
-        app.set_prefs(Prefs::default());
+        app.set_prefs(Prefs {
+            measure: false,
+            ..on
+        });
         expect(&mut app, Some("false"));
         assert!(!app.measuring);
+        // Timesaver's own window sees the choice, too.
+        let off = tmp.path().join("TimesaverRecordings/collect.off");
+        assert!(off.exists());
+        app.set_prefs(on);
+        expect(&mut app, Some("true"));
+        while off.exists() {
+            std::thread::yield_now();
+        }
 
-        // What was measured is copied.
-        for (text, notice) in [(None, "Nothing was measured yet"), (Some("fast"), COPIED)] {
+        // Nothing to copy yet; then what was measured is copied.
+        for (text, notice) in [(None, NOT_MEASURED), (Some("fast"), COPIED)] {
             if let Some(text) = text {
                 let folder = tmp.path().join("TimesaverRecordings");
-                std::fs::create_dir(&folder).unwrap();
                 std::fs::write(folder.join("summary.md"), text).unwrap();
             }
             app.notice = None;

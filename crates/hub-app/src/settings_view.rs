@@ -602,8 +602,8 @@ fn storage_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
 
 fn advanced_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     let prefs = shown.prefs;
-    let text = "Timesaver watches how smoothly your open apps run, as long as the computer is on. \
-                Nothing leaves it.";
+    let text = "Once you start an app here, Timesaver watches how smoothly your open apps run. \
+                Nothing leaves the computer.";
     if switch_row(ui, "Measure in the background", text, prefs.measure) {
         actions.push(Action::SetPrefs(Prefs {
             measure: !prefs.measure,
@@ -618,9 +618,16 @@ fn advanced_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         true => "A short summary, to paste into the chat with Claude".to_owned(),
         false => format!("Needs Timesaver build {} or newer", measure::SINCE),
     };
-    if button_row(ui, "Measurements", &text, able, "Copy measurements") {
-        actions.push(Action::CopyMeasurements);
-    }
+    row(ui, "Measurements", &text, |ui| {
+        for (button, action) in [
+            ("Open measurements", Action::OpenMeasurements),
+            ("Copy measurements", Action::CopyMeasurements),
+        ] {
+            if ui.add_enabled(able, Button::new(tr(button))).clicked() {
+                actions.push(action);
+            }
+        }
+    });
     let text = "System, the hub's build and the build of every app, to paste into the chat with \
                 Claude. The hub sends nothing itself.";
     if button_row(ui, "State of the hub", text, true, "Copy") {
@@ -771,6 +778,11 @@ mod tests {
                 Page::Advanced,
                 "Copy measurements",
                 Action::CopyMeasurements,
+            ),
+            (
+                Page::Advanced,
+                "Open measurements",
+                Action::OpenMeasurements,
             ),
         ] {
             assert_eq!(run(page, &[click]), [action], "{click}");

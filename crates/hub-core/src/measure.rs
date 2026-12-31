@@ -43,13 +43,35 @@ pub fn is_measuring(process: &Process) -> bool {
     process.args == [START]
 }
 
-/// The short text with the results, made for a chat (`None` = the folder is unknown).
-pub fn summary(dirs: &UserDirs) -> Option<PathBuf> {
+/// The folder of the results (`None` = unknown).
+fn folder(dirs: &UserDirs) -> Option<PathBuf> {
     let folder = match dirs.platform {
         Platform::Windows => Path::new("TimesaverRecordings"),
         Platform::Linux => Path::new("timesaver/recordings"),
     };
-    Some(dirs.state.as_ref()?.join(folder).join("summary.md"))
+    Some(dirs.state.as_ref()?.join(folder))
+}
+
+/// The short text with the results, made for a chat (`None` = the folder is unknown).
+pub fn summary(dirs: &UserDirs) -> Option<PathBuf> {
+    Some(folder(dirs)?.join("summary.md"))
+}
+
+/// Notes whether the user wants to be measured: while the file `collect.off` is there, neither
+/// Timesaver's window nor `--collect` measures (from the build after 22 on).
+pub fn allow(dirs: &UserDirs, on: bool) -> std::io::Result<()> {
+    let Some(folder) = folder(dirs) else {
+        return Ok(());
+    };
+    let off = folder.join("collect.off");
+    if !on {
+        std::fs::create_dir_all(folder)?;
+        return std::fs::write(off, "");
+    }
+    match std::fs::remove_file(off) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

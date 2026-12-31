@@ -428,23 +428,57 @@ pub fn start_with_computer(
     });
 }
 
-/// Lets the installed Timesaver measure without a window, if it can, or ends that.
-pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, on: bool, reply: Reply) {
+/// The installed Timesaver, if it can measure without a window.
+fn collector(computer: &Computer) -> Option<PathBuf> {
+    let installed = computer.detect(app_info(AppId::Timesaver)?);
+    measure::program(&installed, computer.env.platform)
+}
+
+/// Lets the installed Timesaver measure without a window, if it can.
+pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, reply: Reply) {
     std::thread::spawn(move || {
-        let installed = app_info(AppId::Timesaver).map(|app| computer.detect(app));
-        let program = installed.and_then(|i| measure::program(&i, computer.env.platform));
-        // Another hub may be replacing Timesaver's files; then it measures from the next look on.
-        if on && matches!(computer.lock_work_dir(), Ok(None)) {
+        let Some(program) = collector(&computer) else {
+            return;
+        };
+        // Another hub may be replacing Timesaver's files; that one goes on with the measuring.
+        if matches!(computer.lock_work_dir(), Ok(None)) {
             return;
         }
-        let done = program.map_or(Ok(()), |p| installer.measure(&p, on));
-        if let Err(e) = done {
-            let what = if on { "started" } else { "ended" };
-            let text = format!("Measuring in the background could not be {what}: {e}");
+        if let Err(e) = installer.measure(&program, true) {
+            let text = format!("Measuring in the background could not be started: {e}");
             reply.send(Msg::Notice(text));
         }
     });
 }
+
+/// Tells Timesaver whether the user wants to be measured, also for its own window; ends a running
+/// measurement if not.
+pub fn allow_measuring(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    prefs: Arc<Mutex<Prefs>>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let (on, noted) = {
+            let _one_at_a_time = computer.store();
+            // Read only now, so the last of quick clicks counts.
+            let on = prefs.lock().unwrap_or_else(PoisonError::into_inner).measure;
+            (on, measure::allow(&computer.dirs, on))
+        };
+        let ended = match collector(&computer) {
+            Some(program) if !on => installer.measure(&program, false).and(noted),
+            _ => noted,
+        };
+        if let Err(e) = ended {
+            let text = format!("Measuring in the background could not be changed: {e}");
+            reply.send(Msg::Notice(text));
+        }
+    });
+}
+
+/// What the window says while there are no measurements.
+pub const NOT_MEASURED: &str = "Nothing was measured yet";
 
 /// Reads the summary of what Timesaver measured, to copy it.
 pub fn read_measurements(computer: Arc<Computer>, reply: Reply) {
@@ -453,7 +487,7 @@ pub fn read_measurements(computer: Arc<Computer>, reply: Reply) {
         let text = file.and_then(|file| std::fs::read_to_string(file).ok());
         reply.send(match text.filter(|t| !t.trim().is_empty()) {
             Some(text) => Msg::Copy(text),
-            None => Msg::Notice("Nothing was measured yet".to_owned()),
+            None => Msg::Notice(NOT_MEASURED.to_owned()),
         });
     });
 }

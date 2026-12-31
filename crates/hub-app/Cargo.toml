@@ -19,6 +19,7 @@ thiserror.workspace = true
 egui.workspace = true
 eframe.workspace = true
 ureq.workspace = true
+trace-client.workspace = true
 png = "0.18"
 rfd = "0.18"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

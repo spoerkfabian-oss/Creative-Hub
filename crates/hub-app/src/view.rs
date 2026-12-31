@@ -130,6 +130,8 @@ pub enum Action {
     CopyOverview,
     /// Copy the summary of what Timesaver measured.
     CopyMeasurements,
+    /// Open the folder with everything that Timesaver measured.
+    OpenMeasurements,
 }
 
 /// What the window shows.
@@ -1032,7 +1034,20 @@ fn main_buttons_ui(
 fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Action>) {
     let id = card.info.id;
     let installed = matches!(card.installed, Some(Installed::Installed { .. }));
+    let measures = installed && id == AppId::Timesaver;
     let entries = [
+        (
+            measures,
+            true,
+            "Copy measurements",
+            Action::CopyMeasurements,
+        ),
+        (
+            measures,
+            true,
+            "Open measurements",
+            Action::OpenMeasurements,
+        ),
         (installed, true, "Open folder", Action::OpenFolder(id)),
         (true, !busy, "Locate…", Action::Locate(id)),
         (
@@ -1234,6 +1249,8 @@ pub(crate) mod tests {
         harness.run_steps(3);
         if let Some(label) = click {
             if [
+                "Copy measurements",
+                "Open measurements",
                 "Open folder",
                 "Locate…",
                 "Older builds…",

@@ -130,7 +130,7 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     that is switched on. `Store::change` reads the file again first, so two hubs never undo each
     other's changes. Which builds the user was told of is in the settings file (`told`).
 26. Starting with the computer: `~/.config/autostart/creative-hub.desktop`, or on Windows the value
-    `CreativeHub` under `HKCU\...\CurrentVersion\Run`. Both off at first.
+    `CreativeHub` under `HKCU\...\CurrentVersion\Run`. Off at first.
 27. The code writes every text in English, in background threads too. `language::tr` translates it
     where it is drawn, from a table whose `{}` stand for anything (`"Newest: {}"`). An unknown
     text stays English. Names and paths go through `plain_row`, not `row`. A new visible text needs
@@ -140,10 +140,14 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     settings file (never write it). These names and their values stay as they are; new values may
     be added, so an unknown one counts as not chosen. The accent colour is not shared: every app
     has its own on purpose.
-29. Measuring in the background (`hub_core::measure`, `Prefs::measure`, off at first): the hub starts
+29. Measuring in the background (`hub_core::measure`, `Prefs::measure`, on at first): the hub starts
     `timesaver --collect`, which goes on without the hub; its files and rules are in Timesaver's
     `docs/MEASUREMENTS.md`. Only a Timesaver from `measure::SINCE` on is started that way: older ones
     open a window. Installing or removing Timesaver first runs `--collect-stop`, because Windows
-    cannot replace a running program; `HubApp::keep_measuring` starts it again once the job is over.
+    cannot replace a running program; `HubApp::keep_measuring` starts it again once
+    the job is over. It starts with the first app the user starts from the hub, never with the
+    computer (owner). `measure::allow` writes `collect.off` into the folder of the
+    results while the user does not want it; Timesaver's own window respects that. The
+    hub's own window is measured with `trace-client` (`zone!`, `frame_mark!`).
 30. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.
