@@ -16,6 +16,7 @@ working in another window. A card with an update says what is new, also in build
 If an app is still open, its update waits and starts when you close it, as long as the hub stays open.
 "Update automatically" in the "•••" menu installs new builds of that app without a click while the hub is open (Linux still asks for your password).
 "Report a problem…" puts together app, build, system and the last error output, ready to paste into a chat; the hub sends nothing itself.
+"Open terrain" in the "•••" menu of Ungine (from its build 77 on) starts the editor with the terrain window in front, after you chose a project.
 "Projects" lists what you opened last in Ungine, Musiton and Knowlify and opens it in the right app. A collection keeps a game, its songs and its notes together: "Open all" opens everything in it.
 Under "Settings" > "General", "Go on without a window" keeps the hub beside the clock when you close it, and "Start with the computer" starts it there. It looks for new builds and tells you about them; its menu has "Open Creative Hub", "Look for new builds" and "Quit". Both are off at first.
 If Timesaver is installed, it measures in the background, without a window, how smoothly the open apps of the suite run, from the moment you start one of them from Creative Hub. "Copy measurements" and "Open measurements" in the "•••" menu of Timesaver give you a short summary for a chat and all files. Switch it off under "Settings" > "Advanced".

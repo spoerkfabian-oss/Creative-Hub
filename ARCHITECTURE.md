@@ -10,6 +10,7 @@ crates/
 │  ├─ install.rs   # is an app installed, where, which build, how (setup/portable/package)
 │  ├─ status.rs    # installed vs newest; which release file fits this install
 │  ├─ settings.rs  # chosen folders and installed builds, one JSON file
+│  ├─ ungine.rs    # Ungine's terrain window: command line, first build
 │  ├─ measure.rs   # Timesaver measuring without a window: command line, first build, files
 │  ├─ prefs.rs     # the user's choices on the settings page
 │  ├─ backup.rs    # where the apps keep settings and projects; writing and bringing back backups

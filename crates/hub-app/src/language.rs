@@ -292,6 +292,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("A short summary, to paste into the chat with Claude", "Eine kurze Zusammenfassung zum Einfügen in den Chat mit Claude"),
     ("Needs Timesaver build {} or newer", "Braucht Timesaver ab Build {}"),
     ("Open measurements", "Messwerte öffnen"),
+    ("Open terrain", "Gelände öffnen"),
     ("Copy measurements", "Messwerte kopieren"),
     ("Nothing was changed: Timesaver still measures in the background. Switch that off under Settings, Advanced, then try again", "Es wurde nichts geändert: Timesaver misst noch im Hintergrund. Schalte das unter Einstellungen, Erweitert aus und versuche es dann noch einmal"),
     ("Nothing was measured yet", "Es wurde noch nichts gemessen"),

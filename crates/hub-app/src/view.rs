@@ -9,6 +9,7 @@ use hub_core::projects::Project;
 use hub_core::release::{Asset, Release};
 use hub_core::source::FetchError;
 use hub_core::status::{compare, pick_asset, Status};
+use hub_core::ungine;
 
 use crate::icons;
 use crate::job::{JobError, Stage};
@@ -132,6 +133,8 @@ pub enum Action {
     CopyMeasurements,
     /// Open the folder with everything that Timesaver measured.
     OpenMeasurements,
+    /// Start Ungine with its terrain window in front.
+    OpenTerrain,
 }
 
 /// What the window shows.
@@ -1035,6 +1038,7 @@ fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
     let id = card.info.id;
     let installed = matches!(card.installed, Some(Installed::Installed { .. }));
     let measures = installed && id == AppId::Timesaver;
+    let terrain = id == AppId::Ungine && card.installed.as_ref().is_some_and(ungine::has_terrain);
     let entries = [
         (
             measures,
@@ -1048,6 +1052,7 @@ fn menu_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
             "Open measurements",
             Action::OpenMeasurements,
         ),
+        (terrain, true, "Open terrain", Action::OpenTerrain),
         (installed, true, "Open folder", Action::OpenFolder(id)),
         (true, !busy, "Locate…", Action::Locate(id)),
         (
@@ -1251,6 +1256,7 @@ pub(crate) mod tests {
             if [
                 "Copy measurements",
                 "Open measurements",
+                "Open terrain",
                 "Open folder",
                 "Locate…",
                 "Older builds…",
@@ -1269,6 +1275,23 @@ pub(crate) mod tests {
             harness.run_steps(3);
         }
         harness
+    }
+
+    #[test]
+    fn a_new_enough_ungine_opens_its_terrain() {
+        let ungine = |build| AppCard {
+            info: hub_core::catalog::app(AppId::Ungine).unwrap(),
+            ..card(Some(portable(Some(build))), None)
+        };
+        let harness = run(vec![ungine(77)], Some("Open terrain"));
+        assert_eq!(harness.state(), &vec![Action::OpenTerrain]);
+        for other in [ungine(76), card(Some(portable(Some(77))), None)] {
+            let mut harness = run(vec![other], None);
+            harness.get_by_label(MORE).click();
+            harness.run_steps(3);
+            harness.get_by_label("Open folder");
+            assert!(harness.query_by_label("Open terrain").is_none());
+        }
     }
 
     #[test]
