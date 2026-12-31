@@ -95,6 +95,7 @@ const BOOK: [Chapter; 15] = [
         app: Some(AppId::Ungine),
         parts: &[
             ("What it is", "A game engine with an editor: scenes, Blueprints, physics, 3D audio, terrain and a player for finished games."),
+            ("Terrain", "\"Open terrain\" in the \"•••\" menu of its card starts the editor with the terrain window in front, once you have chosen a project."),
             ("Begin", "Choose a template in the project browser. Drag models and sounds from the content browser into the scene."),
             ("Move around", "Click into the picture, then W A S D. Look with the right mouse button. 1, 2, 3: move, rotate, scale."),
             ("Keys", "Ctrl+P: play in the editor. Ctrl+B: build and start the game. Ctrl+Z: undo."),
@@ -243,6 +244,7 @@ const GERMAN: [Chapter; BOOK.len()] = [
         app: Some(AppId::Ungine),
         parts: &[
             ("Was es ist", "Eine Spiele-Engine mit Editor: Szenen, Blueprints, Physik, 3D-Audio, Gelände und ein Player für fertige Spiele."),
+            ("Gelände", "„Gelände öffnen“ im Menü „•••“ seiner Karte startet den Editor mit dem Terrain-Fenster vorn, sobald du ein Projekt gewählt hast."),
             ("Loslegen", "Wähle im Projektfenster eine Vorlage. Ziehe Modelle und Sounds aus dem Content Browser in die Szene."),
             ("Umsehen", "Klicke ins Bild, dann W A S D. Umsehen mit der rechten Maustaste. 1, 2, 3: verschieben, drehen, skalieren."),
             ("Tasten", "Strg+P: im Editor spielen. Strg+B: Spiel bauen und starten. Strg+Z: rückgängig."),

@@ -15,6 +15,7 @@ use hub_core::projects::Project;
 use hub_core::release::Release;
 use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
+use hub_core::ungine;
 use trace_client::{frame_mark, zone};
 
 use crate::computer::Computer;
@@ -567,6 +568,10 @@ impl HubApp {
             Action::Cancel(id) => self.cancel(id),
             Action::Start(id) => {
                 self.start_app(id, Vec::new());
+            }
+            Action::OpenTerrain => {
+                let args = ungine::TERRAIN.map(OsString::from).to_vec();
+                self.start_app(AppId::Ungine, args);
             }
             // A job must find the app where it was when it began.
             Action::Locate(_) if self.job.is_some() => {}
@@ -2056,6 +2061,22 @@ mod tests {
         }
 
         fn tell(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn ungine_starts_with_its_terrain_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, started) = mpsc::channel();
+        let mut app = app(&tmp);
+        app.services.installer = Arc::new(Starts(tx));
+        app.cards = vec![AppCard {
+            installed: Some(portable(Some(77))),
+            ..AppCard::checking(hub_core::catalog::app(AppId::Ungine).unwrap())
+        }];
+        app.execute(Action::OpenTerrain);
+        let (program, args) = started.recv().unwrap();
+        assert!(program.ends_with("UngineEditor.exe"), "{program:?}");
+        assert_eq!(args, ["--window", "terrain"]);
     }
 
     #[test]
