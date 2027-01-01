@@ -101,8 +101,8 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [ ] Tried on Windows
 
 ## Phase 10 – After the code audit (2027-01-02)
-- [ ] A download stops when more arrives than announced
-- [ ] A backup's size is checked before anything is restored
+- [x] A download stops when more arrives than announced
+- [x] A backup's size is checked before anything is restored
 - [ ] Workflows use actions by commit id
 - [ ] `main` protected on GitHub (owner, with instructions)
 - [ ] `app.rs` split into smaller files

@@ -165,12 +165,24 @@ impl Progress {
     }
 }
 
+/// Most bytes of a release file whose size GitHub does not say.
+const MAX_DOWNLOAD: u64 = 4 << 30;
+/// Most bytes of a list of checksums.
+const MAX_SUMS: u64 = 1 << 20;
+
 /// What the hub does to the system outside its own files.
 pub trait System: Send + Sync {
     /// The running programs.
     fn processes(&self) -> std::io::Result<Vec<Process>>;
-    /// Downloads `url` into `file`; stops soon after a cancel.
-    fn download(&self, url: &str, file: &Path, progress: &Progress) -> Result<(), JobError>;
+    /// Downloads `url` into `file`; stops soon after a cancel, and with an error once more than
+    /// `most` bytes arrive.
+    fn download(
+        &self,
+        url: &str,
+        file: &Path,
+        most: u64,
+        progress: &Progress,
+    ) -> Result<(), JobError>;
     /// Runs a program to its end; its exit code (`None` = stopped).
     fn run(&self, command: &CommandLine) -> std::io::Result<Option<i32>>;
     /// Waits a moment before something is looked at again.
@@ -332,7 +344,7 @@ fn checksum(
             check_address(app, list)?;
             let file = dir.join("sums");
             zone!("Download checksums");
-            system.download(&list.url, &file, &Progress::default())?;
+            system.download(&list.url, &file, MAX_SUMS, &Progress::default())?;
             sums = Some(std::fs::read_to_string(&file).map_err(PackageError::Io)?);
         }
     }
@@ -463,7 +475,12 @@ fn install_in(
     let file = work.join(&asset.name);
     {
         zone!("Download");
-        system.download(&asset.url, &file, progress)?;
+        system.download(
+            &asset.url,
+            &file,
+            asset.size.unwrap_or(MAX_DOWNLOAD),
+            progress,
+        )?;
     }
     {
         zone!("Check download");
@@ -611,6 +628,8 @@ mod tests {
         deletes: Vec<PathBuf>,
         code: Option<i32>,
         cancel: bool,
+        /// How much each download could bring at most.
+        allowed: Mutex<Vec<u64>>,
         commands: Mutex<Vec<CommandLine>>,
         /// A file, and whether it was there at each command.
         watched: PathBuf,
@@ -627,10 +646,17 @@ mod tests {
             })
         }
 
-        fn download(&self, _: &str, file: &Path, progress: &Progress) -> Result<(), JobError> {
+        fn download(
+            &self,
+            _: &str,
+            file: &Path,
+            most: u64,
+            progress: &Progress,
+        ) -> Result<(), JobError> {
             if self.cancel {
                 progress.cancel();
             }
+            self.allowed.lock().unwrap().push(most);
             std::fs::write(file, &self.file).unwrap();
             progress.check()
         }
@@ -1127,8 +1153,13 @@ mod tests {
             cancel: true,
             ..Fake::default()
         };
-        let error = bench.install(&fake, &release(b"setup")).unwrap_err();
-        assert_eq!(error, "Cancelled");
+        let mut release = release(b"setup");
+        for size in [Some(5), None] {
+            release.assets.iter_mut().for_each(|a| a.size = size);
+            let error = bench.install(&fake, &release).unwrap_err();
+            assert_eq!(error, "Cancelled");
+        }
+        assert_eq!(*fake.allowed.lock().unwrap(), [5, MAX_DOWNLOAD]);
         assert!(fake.commands.lock().unwrap().is_empty());
     }
 

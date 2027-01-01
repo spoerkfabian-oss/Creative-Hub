@@ -22,6 +22,8 @@ use crate::projects::{remembered, Project, WITH_PROJECTS};
 
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
+/// Most bytes of the list of contents.
+const MAX_LIST: u64 = 16 << 20;
 /// The list of contents inside a backup.
 const LIST: &str = "backup.json";
 /// Start of a backup's file name.
@@ -52,6 +54,9 @@ pub enum BackupError {
     /// A newer hub made it.
     #[error("a newer Creative Hub made this backup; update the hub first")]
     Newer,
+    /// What is in the backup does not fit on the disk.
+    #[error("there is not enough free space for it")]
+    NoSpace,
     /// Reading or writing failed.
     #[error("{0}")]
     Io(#[from] io::Error),
@@ -948,6 +953,7 @@ pub fn contents(file: &Path) -> Result<Contents, BackupError> {
     let mut text = String::new();
     zip.by_name(LIST)
         .map_err(zip_error)?
+        .take(MAX_LIST)
         .read_to_string(&mut text)
         .map_err(|_| BackupError::Damaged)?;
     let list: Value = serde_json::from_str(&text).map_err(|_| BackupError::Damaged)?;
@@ -1005,12 +1011,14 @@ fn read_part(entry: &Value) -> Option<Part> {
 
 /// Brings `part` of the backup `file` back and returns the folder it is in now. Files that are
 /// there already stay: a project then goes into a new folder beside them, and settings are moved
-/// into a folder "before restore …" first. The app must be closed.
+/// into a folder "before restore …" first. The app must be closed. `free` says how much space is
+/// free for a folder (`None` = unknown); nothing is changed if the files do not fit.
 pub fn restore(
     file: &Path,
     part: &Part,
     dirs: &UserDirs,
     now: u64,
+    free: &dyn Fn(&Path) -> Option<u64>,
     watch: Watch<'_>,
 ) -> Result<PathBuf, BackupError> {
     let mut zip = open_zip(file)?;
@@ -1044,11 +1052,15 @@ pub fn restore(
         }
         Kind::Project => (free_place(project_place(part, dirs)?, &names), None),
     };
+    let (entries, total) = entries_below(&mut zip, &start)?;
+    if free(&target).is_some_and(|free| free < total) {
+        return Err(BackupError::NoSpace);
+    }
     fs::create_dir_all(&target)?;
     let unpacked = target.join(UNPACKED);
     remove_dir(&unpacked)?;
     fs::create_dir(&unpacked)?;
-    let done = unpack(&mut zip, &start, &unpacked, watch)
+    let done = unpack(&mut zip, &start, &entries, total, &unpacked, watch)
         .and_then(|()| Ok(put_in_place(&unpacked, &target, &names, aside.as_deref())?));
     // What is left of it is removed by the next try.
     let _ = remove_dir(&unpacked);
@@ -1147,26 +1159,38 @@ fn free_place(place: PathBuf, names: &[OsString]) -> PathBuf {
     beside.next().unwrap_or_else(|| place.clone())
 }
 
-/// Unpacks what is below `start` in `zip` into the folder `to`.
-fn unpack(
+/// The entries below `start` in `zip`, and how many bytes they say they unpack to.
+fn entries_below(
     zip: &mut ZipArchive<BufReader<File>>,
     start: &str,
-    to: &Path,
-    watch: Watch<'_>,
-) -> Result<(), BackupError> {
-    let all = zip.len();
-    let mut wanted = Vec::new();
-    let mut total = 0;
-    for i in 0..all {
+) -> Result<(Vec<usize>, u64), BackupError> {
+    let mut entries = Vec::new();
+    let mut total = 0_u64;
+    for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(zip_error)?;
         let name = entry.name().map_err(zip_error)?;
         if name.starts_with(start) && name != start {
-            wanted.push(i);
-            total += entry.size();
+            entries.push(i);
+            total = total
+                .checked_add(entry.size())
+                .ok_or(BackupError::Damaged)?;
         }
     }
+    Ok((entries, total))
+}
+
+/// Unpacks `entries` of `zip`, which lie below `start`, into the folder `to`; stops once they
+/// hold more than `total` bytes.
+fn unpack(
+    zip: &mut ZipArchive<BufReader<File>>,
+    start: &str,
+    entries: &[usize],
+    total: u64,
+    to: &Path,
+    watch: Watch<'_>,
+) -> Result<(), BackupError> {
     let mut done = 0;
-    for i in wanted {
+    for &i in entries {
         let mut entry = zip.by_index(i).map_err(zip_error)?;
         // `None` for names that lead out of the folder.
         let name = entry.enclosed_name().ok_or(BackupError::Damaged)?;
@@ -1186,6 +1210,7 @@ fn unpack(
         let whole = copy(&mut entry, &mut file, &mut |n| {
             done += n as u64;
             match watch(done.min(total), total) {
+                _ if done > total => Err(BackupError::Damaged),
                 true => Ok(()),
                 false => Err(BackupError::Cancelled),
             }
@@ -1477,7 +1502,7 @@ mod tests {
         let parts = contents(&made.file).unwrap().parts;
         assert_eq!(parts.len(), 7);
         for part in &parts {
-            restore(&made.file, part, &dirs, NOW, &all).unwrap();
+            restore(&made.file, part, &dirs, NOW, &|_| None, &all).unwrap();
         }
         let read = |path: &str| fs::read_to_string(new.join(path)).unwrap();
         assert_eq!(read("Documents/song.musiton"), "song");
@@ -1517,7 +1542,7 @@ mod tests {
         write(vault.join("new.txt"), "not in the backup");
         let parts = contents(&made.file).unwrap().parts;
         for part in &parts {
-            restore(&made.file, part, &dirs, NOW, &all).unwrap();
+            restore(&made.file, part, &dirs, NOW, &|_| None, &all).unwrap();
         }
         let read = |path: PathBuf| fs::read_to_string(path).unwrap();
         assert_eq!(read(home.join("Notes/a.md")), "newer");
@@ -1528,7 +1553,7 @@ mod tests {
         assert_eq!(read(vault.join("new.txt")), "not in the backup");
         // Once more in the same second: the user's own file is still kept.
         for part in &parts {
-            restore(&made.file, part, &dirs, NOW, &all).unwrap();
+            restore(&made.file, part, &dirs, NOW, &|_| None, &all).unwrap();
         }
         assert_eq!(read(old.join("last-vault.txt")), "other");
         // Kept settings do not go into the next backup.
@@ -1556,13 +1581,38 @@ mod tests {
             folder: "settings/ungine/settings".to_owned(),
             place: Origin::BelowHome(Vec::new()),
         };
-        restore(&file, &part, &dirs, NOW, &all).unwrap();
+        restore(&file, &part, &dirs, NOW, &|_| None, &all).unwrap();
         let read = |name: &str| fs::read_to_string(ungine.join(name)).unwrap();
         assert_eq!(
             (read("keys/a.key"), read("layout.ini")),
             ("secret".into(), "new".into())
         );
         assert!(!ungine.join("Editors").exists());
+    }
+
+    #[test]
+    fn a_backup_that_does_not_fit_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = home(tmp.path());
+        let file = tmp.path().join("made by hand.zip");
+        let mut zip = ZipWriter::new(File::create(&file).unwrap());
+        zip.start_file("projects/song/a", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&[0; 100]).unwrap();
+        zip.finish().unwrap();
+        let target = dirs.home.clone().unwrap().join("song");
+        let part = Part {
+            app: Some(AppId::Musiton),
+            kind: Kind::Project,
+            name: "song".to_owned(),
+            folder: "projects/song".to_owned(),
+            place: Origin::BelowHome(vec!["song".to_owned()]),
+        };
+        let error = restore(&file, &part, &dirs, NOW, &|_| Some(99), &all).unwrap_err();
+        assert!(matches!(error, BackupError::NoSpace));
+        assert!(!target.exists());
+        restore(&file, &part, &dirs, NOW, &|_| Some(100), &all).unwrap();
+        assert_eq!(fs::read(target.join("a")).unwrap(), [0; 100]);
     }
 
     #[test]

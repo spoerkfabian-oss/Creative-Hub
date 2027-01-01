@@ -77,7 +77,13 @@ impl System for RealSystem {
             .collect())
     }
 
-    fn download(&self, url: &str, file: &Path, progress: &Progress) -> Result<(), JobError> {
+    fn download(
+        &self,
+        url: &str,
+        file: &Path,
+        most: u64,
+        progress: &Progress,
+    ) -> Result<(), JobError> {
         let response = self.agent.get(url).call().map_err(failed)?;
         match response.status().as_u16() {
             200 => {}
@@ -92,19 +98,7 @@ impl System for RealSystem {
         let total = response.body().content_length().unwrap_or(0);
         let mut reader = response.into_body().into_reader();
         let mut out = std::fs::File::create(file).map_err(failed)?;
-        let mut buffer = vec![0; 1 << 16];
-        let mut done = 0;
-        loop {
-            progress.check()?;
-            progress.set(done, total);
-            match reader.read(&mut buffer).map_err(failed)? {
-                0 => return out.flush().map_err(failed),
-                n => {
-                    out.write_all(&buffer[..n]).map_err(failed)?;
-                    done += n as u64;
-                }
-            }
-        }
+        receive(&mut reader, &mut out, total, most, progress)
     }
 
     fn run(&self, command: &CommandLine) -> std::io::Result<Option<i32>> {
@@ -133,6 +127,37 @@ impl System for RealSystem {
 
     fn pause(&self) {
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Copies a download of `total` bytes (0 = unknown), but never more than `most`: a faulty answer
+/// must not fill the disk.
+fn receive(
+    from: &mut impl Read,
+    to: &mut impl Write,
+    total: u64,
+    most: u64,
+    progress: &Progress,
+) -> Result<(), JobError> {
+    let too_much = || JobError::Other("The download is larger than announced".to_owned());
+    if total > most {
+        return Err(too_much());
+    }
+    let mut buffer = vec![0; 1 << 16];
+    let mut done = 0;
+    loop {
+        progress.check()?;
+        progress.set(done, total);
+        match from.read(&mut buffer).map_err(failed)? {
+            0 => return to.flush().map_err(failed),
+            n => {
+                done += n as u64;
+                if done > most {
+                    return Err(too_much());
+                }
+                to.write_all(&buffer[..n]).map_err(failed)?;
+            }
+        }
     }
 }
 
@@ -308,6 +333,26 @@ impl Installer for RealSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_never_grows_beyond_what_was_announced() {
+        let receive = |total: u64, most: u64| {
+            let mut file = Vec::new();
+            let done = receive(
+                &mut &[7; 100][..],
+                &mut file,
+                total,
+                most,
+                &Progress::default(),
+            );
+            (done.is_ok(), file.len())
+        };
+        assert_eq!(receive(100, 100), (true, 100));
+        assert_eq!(receive(0, 100), (true, 100));
+        // The server says so itself, or sends more than it says.
+        assert_eq!(receive(100, 99), (false, 0));
+        assert_eq!(receive(50, 99), (false, 0));
+    }
 
     #[test]
     fn the_entry_for_the_start_is_written_and_deleted() {

@@ -227,6 +227,8 @@ const GERMAN: &[(&str, &str)] = &[
     ("The backup was cancelled", "Die Sicherung wurde abgebrochen"),
     ("Nothing was backed up: {}", "Es wurde nichts gesichert: {}"),
     ("there is nothing to back up yet", "es gibt noch nichts zu sichern"),
+    ("The download is larger than announced", "Der Download ist größer als angekündigt"),
+    ("there is not enough free space for it", "dafür ist nicht genug Speicherplatz frei"),
     ("the backup is damaged or was not made by Creative Hub", "die Sicherung ist beschädigt oder stammt nicht von Creative Hub"),
     ("a newer Creative Hub made this backup; update the hub first", "diese Sicherung stammt von einem neueren Creative Hub; aktualisiere zuerst den Hub"),
     ("this app keeps no settings on this system", "diese App hat auf diesem System keine Einstellungen"),
