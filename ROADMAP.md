@@ -107,6 +107,8 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [ ] `main` protected on GitHub (owner, with instructions)
 - [x] `app.rs` split into smaller files
 - [x] Plan for own signatures (`docs/SIGNING.md`); the owner chooses where the key lies
+- [x] Desktop messages on Windows without PowerShell
+- [x] Switching the measuring off and on again while Timesaver is replaced no longer ends the pause
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
 - [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts
