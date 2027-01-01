@@ -1,8 +1,6 @@
 //! Installs, updates, takes back and removes the published apps with the hub's own code, on this
-//! computer. Only for computers that are thrown away afterwards: see
-//! `.github/workflows/try-installs.yml`.
-//!
-//! `cargo run --example try_installs -- musiton soundify` (without names: all apps)
+//! computer. Runs only on GitHub's computers, which are thrown away afterwards: see
+//! `.github/workflows/try-installs.yml`. Names of apps as arguments; without any, all apps.
 
 use std::path::Path;
 use std::process::Command;
@@ -19,6 +17,10 @@ use hub_core::release::Release;
 use hub_core::source::ReleaseSource;
 
 fn main() -> anyhow::Result<()> {
+    ensure!(
+        std::env::var_os("GITHUB_ACTIONS").is_some(),
+        "this installs and removes real apps: it runs only on GitHub's computers"
+    );
     let wanted: Vec<String> = std::env::args().skip(1).collect();
     let computer = Computer::real().context("the home folder is unknown")?;
     let platform = computer.env.platform;
