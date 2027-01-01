@@ -105,7 +105,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] A backup's size is checked before anything is restored
 - [x] Workflows use actions by commit id
 - [ ] `main` protected on GitHub (owner, with instructions)
-- [ ] `app.rs` split into smaller files
+- [x] `app.rs` split into smaller files
 - [x] Plan for own signatures (`docs/SIGNING.md`); the owner chooses where the key lies
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
