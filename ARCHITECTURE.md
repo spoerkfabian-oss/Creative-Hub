@@ -31,6 +31,7 @@ crates/
    ├─ guide.rs     # the guide: its text and pages
    ├─ worker.rs    # background checks, installs, start, locate; results over a channel
    ├─ job.rs       # one install or update from download to result; System and Installer traits
+   ├─ activity.rs  # shows the threads of jobs in the recordings of Timesaver
    ├─ look.rs      # colours, shapes and font of the suite, dark and light
    ├─ window_bar.rs # own window buttons, moving and resizing the window (from Musiton)
    ├─ icons.rs     # the app icons on the cards
@@ -150,6 +151,7 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     may start with the computer (owner). `measure::allow` writes `collect.off` into the folder of the
     results while the user does not want it; Timesaver's own window respects that. The
     hub's own window is measured with `trace-client` (`zone!`, `frame_mark!`), whose crash memory
-    keeps the last seconds on the disk until the window closes normally.
+    keeps the last seconds on the disk until the window closes normally. Every install and removal is
+    a thread of its own there ("Install Musiton"; `activity.rs`), with a zone per step (`job.rs`).
 30. Tests use a fake `System`; the demo uses `DemoInstaller`. Neither touches real installs:
     in the demo "Locate…" gives a made-up folder without asking.

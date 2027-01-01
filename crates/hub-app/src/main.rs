@@ -14,6 +14,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context as _};
+use hub_app::activity;
 use hub_app::app::{HubApp, Services};
 use hub_app::background::{self, Background, Turn};
 use hub_app::computer::{real_time, settings_folder, Computer};
@@ -230,6 +231,7 @@ fn run() -> anyhow::Result<()> {
         let config = trace_client::Config::default();
         let session = trace_client::Session::connect(viewer, config).ok()?;
         session.handle().register_thread("Window");
+        activity::record_into(session.handle().clone());
         Some(session)
     });
     let system_frame = prefs.system_frame;

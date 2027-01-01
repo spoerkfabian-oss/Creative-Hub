@@ -14,7 +14,9 @@ use hub_core::release::Release;
 use hub_core::report::{overview, report, Facts};
 use hub_core::settings::Settings;
 use hub_core::source::{FetchError, ReleaseSource};
+use trace_client::zone;
 
+use crate::activity;
 use crate::computer::Computer;
 use crate::job::{Installer, JobError, Progress, Stage};
 use crate::projects_view::Projects;
@@ -140,6 +142,7 @@ pub fn install(
     reply: Reply,
 ) {
     std::thread::spawn(move || {
+        activity::show_thread(&format!("Install {}", app.name));
         if let Some(dir) = decision.agreed {
             // Not saved means only that the user is asked again next time.
             let _ = computer.store().change(|s| s.agree_to_folder(app.id, &dir));
@@ -190,7 +193,10 @@ fn save_first(
         return Ok(Vec::new());
     }
     progress.set_saving(true);
-    let result = computer.back_up(Some(app.id), progress);
+    let result = {
+        zone!("Back up");
+        computer.back_up(Some(app.id), progress)
+    };
     progress.set_saving(false);
     match result {
         Ok(made) => Ok(made.left_out),
@@ -329,6 +335,7 @@ pub fn remove(
     reply: Reply,
 ) {
     std::thread::spawn(move || {
+        activity::show_thread(&format!("Remove {}", app.name));
         let result = installer.remove(&computer, app);
         reply.send(Msg::Local(app.id, computer.detect(app)));
         reply.send(Msg::JobDone(app.id, result));
@@ -344,6 +351,7 @@ pub fn update_hub(
     reply: Reply,
 ) {
     std::thread::spawn(move || {
+        activity::show_thread(&format!("Install {}", HUB.name));
         let result = installer.install(&computer, &HUB, &release, &progress);
         let result = result.and_then(|()| {
             let program = computer.hub.as_ref().map(|h| h.program.as_path());
