@@ -287,7 +287,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Delete", "Löschen"),
     ("The apps, without your own files:", "Die Apps, ohne deine eigenen Dateien:"),
     ("Measure in the background", "Im Hintergrund messen"),
-    ("Once you start an app here, Timesaver watches how smoothly your open apps run. Nothing leaves the computer.", "Sobald du hier eine App startest, beobachtet Timesaver, wie flüssig deine offenen Apps laufen. Nichts verlässt den Computer."),
+    ("While you use Creative Hub, Timesaver watches how smoothly your open apps run. Creative Hub sends nothing itself.", "Während du Creative Hub benutzt, beobachtet Timesaver, wie flüssig deine offenen Apps laufen. Creative Hub sendet selbst nichts."),
     ("Measurements", "Messwerte"),
     ("A short summary, to paste into the chat with Claude", "Eine kurze Zusammenfassung zum Einfügen in den Chat mit Claude"),
     ("Needs Timesaver build {} or newer", "Braucht Timesaver ab Build {}"),

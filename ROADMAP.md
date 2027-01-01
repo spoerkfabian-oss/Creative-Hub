@@ -86,6 +86,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Moving to another computer: install all apps of a backup (projects and settings can be brought back already)
 - [x] "Open terrain" in Ungine's menu starts the editor with that window in front (from Ungine's build 77 on)
 - [ ] Tried with a published Ungine on a real computer
+- [x] Timesaver build-24: measuring starts with the hub's window, a crash of the hub leaves a recording
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
 - [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts

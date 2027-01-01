@@ -7,6 +7,7 @@
 // No console window beside the hub on Windows; a debug build keeps it for messages.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{mpsc, Arc};
@@ -221,8 +222,13 @@ fn run() -> anyhow::Result<()> {
         let build = services.computer.hub.as_ref().map(|h| h.build);
         let build = build.map_or(String::new(), |b| b.to_string());
         trace_client::set_program("Creative Hub", &build);
-        // Without it the hub works as always.
-        let session = trace_client::Session::live().ok()?;
+        // The last seconds before a crash stay on the disk; Timesaver shows and reports them.
+        trace_client::enable_crash_memory();
+        // Not `Session::live`: that one also starts the measuring, even of a Timesaver too old for
+        // it. `HubApp::keep_measuring` does it. Without a session the hub works as always.
+        let viewer = (Ipv4Addr::LOCALHOST, trace_client::DEFAULT_PORT).into();
+        let config = trace_client::Config::default();
+        let session = trace_client::Session::connect(viewer, config).ok()?;
         session.handle().register_thread("Window");
         Some(session)
     });
