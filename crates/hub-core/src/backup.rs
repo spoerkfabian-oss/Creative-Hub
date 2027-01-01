@@ -23,7 +23,9 @@ use crate::projects::{remembered, Project, WITH_PROJECTS};
 /// Version of the file format this hub writes.
 const VERSION: u64 = 1;
 /// Most bytes of the list of contents.
-const MAX_LIST: u64 = 16 << 20;
+const MAX_LIST: u64 = 64 << 20;
+/// Most left out files that the list names.
+const MAX_LEFT_OUT: usize = 2_000;
 /// The list of contents inside a backup.
 const LIST: &str = "backup.json";
 /// Start of a backup's file name.
@@ -670,7 +672,8 @@ fn list_text(
         "app": app.map(AppId::key),
         "apps": plan.apps.iter().map(|a| a.key()).collect::<Vec<_>>(),
         "items": items,
-        "left_out": left_out,
+        // Only to be looked up; the list must stay small enough to be read again.
+        "left_out": &left_out[..left_out.len().min(MAX_LEFT_OUT)],
     });
     format!("{list:#}\n")
 }
@@ -1053,12 +1056,13 @@ pub fn restore(
         Kind::Project => (free_place(project_place(part, dirs)?, &names), None),
     };
     let (entries, total) = entries_below(&mut zip, &start)?;
+    let unpacked = target.join(UNPACKED);
+    // What an interrupted try left behind takes space too.
+    remove_dir(&unpacked)?;
     if free(&target).is_some_and(|free| free < total) {
         return Err(BackupError::NoSpace);
     }
     fs::create_dir_all(&target)?;
-    let unpacked = target.join(UNPACKED);
-    remove_dir(&unpacked)?;
     fs::create_dir(&unpacked)?;
     let done = unpack(&mut zip, &start, &entries, total, &unpacked, watch)
         .and_then(|()| Ok(put_in_place(&unpacked, &target, &names, aside.as_deref())?));
@@ -1611,7 +1615,10 @@ mod tests {
         let error = restore(&file, &part, &dirs, NOW, &|_| Some(99), &all).unwrap_err();
         assert!(matches!(error, BackupError::NoSpace));
         assert!(!target.exists());
-        restore(&file, &part, &dirs, NOW, &|_| Some(100), &all).unwrap();
+        // The rest of an interrupted try is gone before the space is looked at.
+        write(target.join(UNPACKED).join("a"), "half");
+        let free = |dir: &Path| Some(if dir.join(UNPACKED).exists() { 0 } else { 100 });
+        restore(&file, &part, &dirs, NOW, &free, &all).unwrap();
         assert_eq!(fs::read(target.join("a")).unwrap(), [0; 100]);
     }
 

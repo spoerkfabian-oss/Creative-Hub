@@ -384,7 +384,8 @@ pub fn bring_back(
 /// The free space for a folder that may not be there yet (`None` = unknown).
 fn free_space(dir: &Path) -> Option<u64> {
     let there = dir.ancestors().find(|dir| dir.is_dir())?;
-    fs4::available_space(there).ok()
+    // Some network drives answer 0 because they do not know; a full disk is noticed anyway.
+    fs4::available_space(there).ok().filter(|free| *free > 0)
 }
 
 /// Removes `app`.
