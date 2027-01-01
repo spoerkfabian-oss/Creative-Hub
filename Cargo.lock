@@ -1463,6 +1463,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.23",
  "trace-client",
+ "trace-format",
  "tray-icon",
  "ureq",
  "winit",

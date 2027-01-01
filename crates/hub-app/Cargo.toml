@@ -33,6 +33,7 @@ workspace = true
 egui_kittest = { version = "0.37", default-features = false }
 sha2 = "0.11"
 tempfile = "3"
+trace-format.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # The symbol needs Windows' messages, but no window; eframe uses the same version.

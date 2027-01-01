@@ -15,6 +15,7 @@ use hub_core::release::{expected_sha256, Asset, Release};
 use hub_core::running::{blocking, blocking_setup, Process};
 use hub_core::status::pick_asset;
 use hub_core::swap::replace_files;
+use trace_client::zone;
 
 use crate::computer::Computer;
 
@@ -257,6 +258,7 @@ fn check_closed(
 
 /// The running programs.
 fn processes(system: &dyn System) -> Result<Vec<Process>, JobError> {
+    zone!("List running programs");
     system.processes().map_err(|e| {
         JobError::Other(format!(
             "Nothing was changed: the running programs could not be listed: {e}"
@@ -322,6 +324,7 @@ fn checksum(
         if let Some(list) = release.sums_file() {
             check_address(app, list)?;
             let file = dir.join("sums");
+            zone!("Download checksums");
             system.download(&list.url, &file, &Progress::default())?;
             sums = Some(std::fs::read_to_string(&file).map_err(PackageError::Io)?);
         }
@@ -399,9 +402,11 @@ pub fn remove(
     })?;
     stop_measuring(system, computer, app, &before)?;
     check_closed(system, computer, app, &before)?;
-    let code = system
-        .run(&command)
-        .map_err(|e| JobError::Other(format!("The removal could not be started: {e}")))?;
+    let code = {
+        zone!("Run uninstaller");
+        system.run(&command)
+    }
+    .map_err(|e| JobError::Other(format!("The removal could not be started: {e}")))?;
     if let Some(text) = problem(computer.env.platform == Platform::Linux, code) {
         return Err(JobError::Other(text));
     }
@@ -449,19 +454,29 @@ fn install_in(
     let old_program = program(before).and_then(|p| Fingerprint::of(&p));
     let sha256 = checksum(system, app, release, asset, work)?;
     let file = work.join(&asset.name);
-    system.download(&asset.url, &file, progress)?;
-    verify(&file, &sha256)?;
+    {
+        zone!("Download");
+        system.download(&asset.url, &file, progress)?;
+    }
+    {
+        zone!("Check download");
+        verify(&file, &sha256)?;
+    }
     let (dir, kind) = match before {
         Installed::Installed { dir, kind, .. } => (Some(dir.as_path()), Some(*kind)),
         Installed::NotInstalled => (None, None),
     };
     if let (Some(InstallKind::Portable), Some(dir)) = (kind, dir) {
         let program = app.program(computer.env.platform);
-        let new = unpack(&file, &work.join("files"), program)?;
+        let new = {
+            zone!("Unpack");
+            unpack(&file, &work.join("files"), program)?
+        };
         // The download took a while: the user may have started the app meanwhile.
         stop_measuring(system, computer, app, before)?;
         check_closed(system, computer, app, before)?;
         progress.begin_install(false)?;
+        zone!("Replace files");
         replace_files(&new, dir, program)
             .map_err(|e| JobError::Other(format!("Update failed: {e}")))?;
     } else {
@@ -479,6 +494,7 @@ fn install_in(
         stop_measuring(system, computer, app, before)?;
         check_closed(system, computer, app, before)?;
         progress.begin_install(true)?;
+        zone!("Run installer");
         let code = system
             .run(&command)
             .map_err(|e| JobError::Other(format!("The installer could not be started: {e}")))?;
@@ -991,6 +1007,70 @@ mod tests {
         };
         let error = bench.install(&fake, &release(b"zip")).unwrap_err();
         assert!(error.contains("close Musiton.exe"), "{error}");
+    }
+
+    /// A recording in memory.
+    #[derive(Clone, Default)]
+    struct Recording(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Recording {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_steps_of_an_install_are_in_the_recording() {
+        let bench = Bench::new();
+        let fake = Fake {
+            file: b"setup".to_vec(),
+            writes: vec![
+                (bench.musiton("Musiton.exe"), "new"),
+                (bench.musiton("build.txt"), "42\n"),
+            ],
+            code: Some(0),
+            ..Fake::default()
+        };
+        let recording = Recording::default();
+        let session =
+            trace_client::Session::start_with(recording.clone(), trace_client::Config::default())
+                .unwrap();
+        session.handle().register_thread("Install Musiton");
+        bench.install(&fake, &release(b"setup")).unwrap();
+        session.finish().unwrap();
+
+        let bytes = recording.0.lock().unwrap();
+        let mut reader = trace_format::TraceReader::new(bytes.as_slice()).unwrap();
+        let (mut names, mut steps) = (std::collections::HashMap::new(), Vec::new());
+        while let Some(chunk) = reader.next_chunk().unwrap() {
+            match chunk {
+                trace_format::Chunk::Strings(texts) => {
+                    names.extend(texts.into_iter().map(|t| (t.id, t.text)));
+                }
+                trace_format::Chunk::Events(block) => {
+                    for event in block.events {
+                        if let trace_format::EventKind::ZoneBegin { name } = event.kind {
+                            steps.push(names[&name].clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            steps,
+            [
+                "List running programs",
+                "Download",
+                "Check download",
+                "List running programs",
+                "Run installer",
+            ]
+        );
     }
 
     #[test]

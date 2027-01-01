@@ -18,8 +18,9 @@ serde_json = "1"
 egui = "0.37"
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 ureq = "3"
-# Lets Timesaver measure the hub. The commit of its build 22.
+# Lets Timesaver measure the hub. The commit of its build 24; `trace-format` reads recordings in tests.
 trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "d1b73a37c9b630ff4682344056068acdb0f8a053" }
+trace-format = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "d1b73a37c9b630ff4682344056068acdb0f8a053" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
