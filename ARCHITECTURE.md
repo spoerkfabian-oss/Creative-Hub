@@ -94,7 +94,10 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     not while the window is in front.
 15. Going back to an older build is the normal install job with an older release (`releases?per_page=30`,
     asked for only when the user opens the list). The newest build at that time is saved as `skipped`;
-    "Update all" and the desktop messages leave it out, the card's own "Update" does not.
+    "Update all" and the desktop messages leave it out, the card's own "Update" does not. "Update all"
+    starts with the hub: once its files are replaced (`Msg::HubInstalled`), the apps still waiting are
+    saved as `waiting`, and the new hub goes on with them after its first check
+    (`HubApp::go_on_with_left`). If the hub cannot be updated, the running one goes on with them.
 16. An install that finds the app running becomes `Pending`: every 5 seconds a worker looks whether the
     app is closed (`Installer::closed`), then the normal job starts, with all its checks. It is kept in
     memory only: closing the hub forgets it.

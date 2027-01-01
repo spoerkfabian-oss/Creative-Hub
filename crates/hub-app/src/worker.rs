@@ -56,7 +56,9 @@ pub enum Msg {
     PackInto(Project, PathBuf),
     /// Backing up, packing or bringing back ended; what the window says about it.
     BackupDone(String),
-    /// The hub was updated and starts again: this window has to close.
+    /// The files of the hub were replaced: it can start again.
+    HubInstalled,
+    /// The updated hub has started: this window has to close.
     HubUpdated,
     /// Something else did not work; shown on the app's card.
     Problem(AppId, String),
@@ -387,7 +389,7 @@ pub fn remove(
     });
 }
 
-/// Updates the hub itself and starts it again.
+/// Updates the hub itself; [`restart_hub`] comes after it.
 pub fn update_hub(
     installer: Arc<dyn Installer>,
     computer: Arc<Computer>,
@@ -398,24 +400,54 @@ pub fn update_hub(
     std::thread::spawn(move || {
         activity::show_thread(&format!("Install {}", HUB.name));
         let result = installer.install(&computer, &HUB, &release, &progress);
-        let result = result.and_then(|()| {
-            let program = computer.hub.as_ref().map(|h| h.program.as_path());
-            installer
-                .start(program.unwrap_or(Path::new("")))
-                .map_err(|e| {
-                    JobError::Other(format!(
-                    "The update is installed, but Creative Hub could not start again by itself: \
-                     {e}"
-                ))
-                })
-        });
         match result {
-            Ok(()) => reply.send(Msg::HubUpdated),
+            Ok(()) => reply.send(Msg::HubInstalled),
             Err(e) => {
                 reply.send(Msg::Local(HUB.id, computer.detect(&HUB)));
                 reply.send(Msg::JobDone(HUB.id, Err(e)));
             }
         }
+    });
+}
+
+/// Starts the updated hub, which then updates the apps `waiting`.
+pub fn restart_hub(
+    installer: Arc<dyn Installer>,
+    computer: Arc<Computer>,
+    waiting: Vec<AppId>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        // Not saved means only that the user has to click again.
+        let remember = |apps: &[AppId]| {
+            let _ = computer.store().change(|s| s.set_waiting(apps));
+        };
+        if !waiting.is_empty() {
+            remember(&waiting);
+        }
+        let program = computer.hub.as_ref().map(|h| h.program.as_path());
+        match installer.start(program.unwrap_or(Path::new(""))) {
+            Ok(()) => reply.send(Msg::HubUpdated),
+            Err(e) => {
+                // This hub goes on with them itself.
+                if !waiting.is_empty() {
+                    remember(&[]);
+                }
+                let text = format!(
+                    "The update is installed, but Creative Hub could not start again by itself: {e}"
+                );
+                reply.send(Msg::Local(HUB.id, computer.detect(&HUB)));
+                reply.send(Msg::JobDone(HUB.id, Err(JobError::Other(text))));
+            }
+        }
+    });
+}
+
+/// Forgets the apps that the last hub left to this one.
+pub fn forget_waiting(computer: Arc<Computer>) {
+    std::thread::spawn(move || {
+        // Not saved means only that the next hub looks for their updates once more.
+        let _ = computer.store().change(|s| s.set_waiting(&[]));
     });
 }
 

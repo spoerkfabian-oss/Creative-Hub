@@ -372,8 +372,13 @@ pub struct Jobs<'a> {
     pub chosen: Option<&'a [AppId]>,
 }
 
+/// What "Update all" does if the hub is among the updates.
+const HUB_FIRST: &str =
+    "Creative Hub comes first: it closes, starts again and goes on with the apps";
+
 /// Draws the window's top row; returns the actions the user triggered this frame.
-/// `system_frame`: the system draws the title bar and its buttons; `place`: what the window shows.
+/// `system_frame`: the system draws the title bar and its buttons; `place`: what the window shows;
+/// `hub_too`: "Update all" starts with the hub itself.
 pub fn header_ui(
     ui: &mut egui::Ui,
     cards: &[AppCard],
@@ -381,6 +386,7 @@ pub fn header_ui(
     jobs: Jobs<'_>,
     system_frame: bool,
     place: Place,
+    hub_too: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let mut row = ui.max_rect();
@@ -415,10 +421,14 @@ pub fn header_ui(
             if place != Place::Apps {
                 return;
             }
-            if cards.iter().any(|c| c.in_update_all(env))
-                && look::main_button(ui, jobs.running.is_none(), "Update all").clicked()
-            {
-                actions.push(Action::UpdateAll);
+            if cards.iter().any(|c| c.in_update_all(env)) {
+                let mut button = look::main_button(ui, jobs.running.is_none(), "Update all");
+                if hub_too {
+                    button = button.on_hover_text(tr(HUB_FIRST));
+                }
+                if button.clicked() {
+                    actions.push(Action::UpdateAll);
+                }
             }
             // A second check while the first still runs would only cost GitHub requests.
             let busy = jobs.running.is_some() || cards.iter().any(|c| c.latest.is_none());
@@ -567,6 +577,12 @@ fn waits_for_restart(own: &AppCard, build: u64) -> Option<u64> {
         Some(Installed::Installed { build: Some(b), .. }) if b > build => Some(b),
         _ => None,
     }
+}
+
+/// Whether "Update all" updates the hub too; `build`: the running one. The program that still runs
+/// from the last update must end before the next one.
+pub fn hub_in_update_all(own: &AppCard, build: u64, env: &Env) -> bool {
+    waits_for_restart(own, build).is_none() && own.in_update_all(env)
 }
 
 /// Whether the window shows something about the hub's own update; `build`: the running one.
@@ -1298,7 +1314,7 @@ pub(crate) mod tests {
                     waiting,
                     chosen: None,
                 };
-                actions.extend(header_ui(ui, &cards, &env, jobs, false, Place::Apps));
+                actions.extend(header_ui(ui, &cards, &env, jobs, false, Place::Apps, false));
                 actions.extend(hub_ui(ui, &cards, &env, jobs, Prefs::default()));
             },
             Vec::new(),

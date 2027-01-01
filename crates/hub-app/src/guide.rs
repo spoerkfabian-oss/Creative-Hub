@@ -39,7 +39,7 @@ const BOOK: [Chapter; 15] = [
         title: "Updates",
         app: None,
         parts: &[
-            ("One app or all", "\"Update\" on a card updates that app, \"Update all\" at the top all of them, one after the other. The card says what is new."),
+            ("One app or all", "\"Update\" on a card updates that app, \"Update all\" at the top all of them, one after the other, and the hub itself first. The card says what is new."),
             ("The app is still open", "Nothing is replaced under a running app. Close it: the update then starts by itself."),
             ("Without a click", "Switch on \"Update automatically\" in the menu of a card, or under \"Settings\" > \"Updates\". There you also choose how often the hub looks for new builds."),
             ("Without a window", "\"Settings\" > \"General\" > \"Go on without a window\": when you close the hub, a symbol stays beside the clock and tells you about new builds. \"Quit\" in its menu ends it."),
@@ -190,7 +190,7 @@ const GERMAN: [Chapter; BOOK.len()] = [
         title: "Updates",
         app: None,
         parts: &[
-            ("Eine App oder alle", "„Aktualisieren“ auf einer Karte aktualisiert diese App, „Alle aktualisieren“ oben alle nacheinander. Auf der Karte steht, was neu ist."),
+            ("Eine App oder alle", "„Aktualisieren“ auf einer Karte aktualisiert diese App, „Alle aktualisieren“ oben alle nacheinander und zuerst den Hub selbst. Auf der Karte steht, was neu ist."),
             ("Die App ist noch offen", "Unter einer laufenden App wird nichts ersetzt. Schließe sie: Das Update startet dann von selbst."),
             ("Ohne Klick", "Schalte im Menü einer Karte „Automatisch aktualisieren“ ein, oder unter „Einstellungen“ > „Updates“. Dort wählst du auch, wie oft der Hub nach neuen Builds sucht."),
             ("Ohne Fenster", "„Einstellungen“ > „Allgemein“ > „Ohne Fenster weiterlaufen“: Wenn du den Hub schließt, bleibt ein Symbol neben der Uhr und meldet dir neue Builds. „Beenden“ in seinem Menü schließt es."),
