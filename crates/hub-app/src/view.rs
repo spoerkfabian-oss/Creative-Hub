@@ -15,7 +15,7 @@ use crate::icons;
 use crate::job::{JobError, Stage};
 use crate::language::{shown, tr};
 use crate::look;
-use crate::settings_view::Page;
+use crate::settings_view::{size_text, Page};
 use crate::window_bar;
 
 /// The button for what is needed less often.
@@ -324,6 +324,13 @@ impl AppCard {
         std::iter::once(newest).chain(missed).collect()
     }
 
+    /// The size of what an install or update would download.
+    fn download_size(&self, env: &Env) -> Option<String> {
+        let offered = self.can_install(env) || self.can_update(env);
+        let asset = self.fitting_asset(env).filter(|_| offered)?;
+        Some(format!("Download: {}", size_text(asset.size?)))
+    }
+
     /// Whether the card offers "Update".
     pub fn can_update(&self, env: &Env) -> bool {
         self.wants_update() && self.fitting_asset(env).is_some()
@@ -505,11 +512,7 @@ pub fn hub_ui(
                 ui.add_space(4.0);
             }
             match prefs.layout {
-                Layout::List => {
-                    for card in cards {
-                        card_ui(ui, card, env, jobs, &mut actions);
-                    }
-                }
+                Layout::List => list_ui(ui, &cards, env, jobs, &mut actions),
                 Layout::Tiles => tiles_ui(ui, &cards, env, jobs, &mut actions),
             }
             ui.add_space(6.0);
@@ -650,6 +653,28 @@ pub fn hub_update_ui(
     actions
 }
 
+/// Narrowest column of cards.
+const COLUMN: f32 = 500.0;
+
+/// The `cards` below each other, in a wide window in several columns.
+fn list_ui(
+    ui: &mut egui::Ui,
+    cards: &[&AppCard],
+    env: &Env,
+    jobs: Jobs<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let fitting = (ui.available_width() / COLUMN).floor().max(1.0) as usize;
+    let columns = fitting.min(cards.len());
+    // The same gap beside the cards as between them.
+    ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.y;
+    ui.columns(columns, |uis| {
+        for (i, card) in cards.iter().enumerate() {
+            card_ui(&mut uis[i % columns], card, env, jobs, actions);
+        }
+    });
+}
+
 /// The `cards` side by side, as many as fit. One that has more to say (a question, a problem)
 /// takes the whole width: below the tiles of its row, or in its place if it begins the row.
 fn tiles_ui(
@@ -732,7 +757,7 @@ fn tile_ui(
             let news = line(
                 ui,
                 match card.status() {
-                    Some(status @ (Status::UpToDate | Status::UpdateAvailable | Status::Ahead)) => {
+                    Some(status @ (Status::UpToDate | Status::Ahead)) => {
                         tr(status_text(status)).into()
                     }
                     _ => tr(&newest).into(),
@@ -742,6 +767,9 @@ fn tile_ui(
                 news.on_hover_ui(|ui| {
                     if card.can_update(env) {
                         news_ui(ui, card);
+                    }
+                    if let Some(size) = card.download_size(env) {
+                        ui.label(tr(&size));
                     }
                     ui.weak(tr(card.info.hint.unwrap_or_default()));
                 });
@@ -754,7 +782,7 @@ fn tile_ui(
                     }
                 }
                 Some(chosen) if card.can_install(env) => choose_ui(ui, id, chosen, actions),
-                _ => main_buttons_ui(ui, card, env, busy, actions),
+                _ => main_buttons_ui(ui, card, env, busy, true, actions),
             });
         });
     });
@@ -827,14 +855,14 @@ fn card_text_ui(
                 Some(chosen) if card.can_install(env) => choose_ui(ui, id, chosen, actions),
                 _ if card.installed.is_some() => {
                     more_ui(ui, card, busy, actions);
-                    main_buttons_ui(ui, card, env, busy, actions);
+                    main_buttons_ui(ui, card, env, busy, false, actions);
                 }
                 _ => {}
             });
         }
     });
     ui.weak(tr(card.info.description));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let status = card.status();
         // Both numbers would be the same.
         if let (Some(Status::UpToDate), Some(build)) = (status, card.build()) {
@@ -847,6 +875,10 @@ fn card_text_ui(
         if let Some(status) = status {
             ui.separator();
             ui.label(tr(status_text(status)));
+        }
+        if let Some(size) = card.download_size(env) {
+            ui.separator();
+            ui.weak(tr(&size));
         }
         // A folder chosen by hand is only updated with a click.
         if card.auto && card.can_go_back() {
@@ -1057,17 +1089,24 @@ fn more_ui(ui: &mut egui::Ui, card: &AppCard, busy: bool, actions: &mut Vec<Acti
         .on_hover_text(tr("More"));
 }
 
-/// The buttons of a card without a job beside the menu; `busy`: another app is being installed.
+/// The buttons of a card without a job beside the menu; `busy`: another app is being installed;
+/// `short`: there is little room.
 fn main_buttons_ui(
     ui: &mut egui::Ui,
     card: &AppCard,
     env: &Env,
     busy: bool,
+    short: bool,
     actions: &mut Vec<Action>,
 ) {
     let id = card.info.id;
     let Some(installed) = &card.installed else {
         return;
+    };
+    let newest = card.release().and_then(|r| r.version.build);
+    let update = match newest {
+        Some(build) if !short => format!("Update to build {build}"),
+        _ => "Update".to_owned(),
     };
     let main = match installed {
         Installed::Installed { .. } => {
@@ -1075,7 +1114,7 @@ fn main_buttons_ui(
                 actions.push(Action::Start(id));
             }
             card.can_update(env)
-                .then_some(("Update", Action::Update(id)))
+                .then_some((update.as_str(), Action::Update(id)))
         }
         Installed::NotInstalled => card
             .fitting_asset(env)
@@ -1249,6 +1288,7 @@ pub(crate) mod tests {
             name: name.to_owned(),
             url: format!("https://example.invalid/{name}"),
             sha256: Some("ab".repeat(32)),
+            size: Some(43_000_000),
         }
     }
 
@@ -1451,6 +1491,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_wide_window_shows_the_cards_in_columns() {
+        let tops = |width: f32| {
+            let env = env();
+            let mut musiton = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+            let mut hub = musiton.clone();
+            hub.info = &HUB;
+            musiton.asking = Some(Question::Remove);
+            let cards = [musiton, hub];
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(width, 600.0))
+                .build_ui(move |ui| {
+                    list_ui(
+                        ui,
+                        &[&cards[0], &cards[1]],
+                        &env,
+                        Jobs::default(),
+                        &mut vec![],
+                    );
+                });
+            harness.run_steps(3);
+            let last = harness.get_by_label(HUB.name).rect();
+            assert!(last.right() < width);
+            (harness.get_by_label(APP.name).rect().top(), last.top())
+        };
+        let (first, second) = tops(700.0);
+        assert!(first < second);
+        let (first, second) = tops(1200.0);
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn the_download_size_is_shown_only_before_a_download() {
+        for (build, shown) in [(41, true), (42, false)] {
+            let card = card(
+                Some(portable(Some(build))),
+                Some(Ok(release(Some(42), None))),
+            );
+            let harness = run(vec![card], None);
+            assert_eq!(harness.query_by_label("Download: 43 MB").is_some(), shown);
+        }
+    }
+
+    #[test]
     fn tiles_stand_side_by_side_and_a_question_gets_the_whole_width() {
         let env = env();
         let installed = || card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
@@ -1604,7 +1687,7 @@ pub(crate) mod tests {
         let mut card = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
         card.skipped = Some(42);
         let harness = run(vec![card.clone()], None);
-        harness.get_by_label("Update");
+        harness.get_by_label("Update to build 42");
         assert!(harness.query_by_label("Update all").is_none());
         card.latest = Some(Ok(release(Some(43), None)));
         run(vec![card], None).get_by_label("Update all");
@@ -1679,7 +1762,7 @@ pub(crate) mod tests {
             Some(portable(Some(41))),
             Some(Ok(release(Some(42), None))),
         )];
-        let harness = run(cards.clone(), Some("Update"));
+        let harness = run(cards.clone(), Some("Update to build 42"));
         assert_eq!(harness.state(), &vec![Action::Update(AppId::Musiton)]);
         harness.get_by_label("Installed: build 41");
         harness.get_by_label("Start");
@@ -1698,7 +1781,7 @@ pub(crate) mod tests {
         )];
         let harness = run(cards, None);
         harness.get_by_label("Installed (build unknown)");
-        harness.get_by_label("Update");
+        harness.get_by_label("Update to build 42");
         // It may be the newest already, so "Update all" leaves it alone.
         assert!(harness.query_by_label("Update all").is_none());
     }
@@ -1711,7 +1794,7 @@ pub(crate) mod tests {
             kind: InstallKind::ChosenFolder,
         };
         let mut card = card(Some(chosen), Some(Ok(release(Some(42), None))));
-        let harness = run(vec![card.clone()], Some("Update"));
+        let harness = run(vec![card.clone()], Some("Update to build 42"));
         assert_eq!(harness.state(), &vec![Action::Update(AppId::Musiton)]);
         assert!(harness.query_by_label("Update all").is_none());
 
@@ -1746,14 +1829,14 @@ pub(crate) mod tests {
         let harness = run(cards, None);
         harness.get_by_label("Build 42");
         assert!(harness.query_by_label("Update all").is_none());
-        assert!(harness.query_by_label("Update").is_none());
+        assert!(harness.query_by_label("Update to build 42").is_none());
     }
 
     #[test]
     fn a_card_still_checking_offers_no_update() {
         let harness = run(vec![card(Some(portable(Some(41))), None)], None);
         harness.get_by_label("Checking…");
-        assert!(harness.query_by_label("Update").is_none());
+        assert!(harness.query_by_label("Update to build 42").is_none());
         assert!(harness.query_by_label("Update all").is_none());
 
         let harness = run(vec![card(None, None)], None);
@@ -1768,7 +1851,7 @@ pub(crate) mod tests {
             Some(Ok(release(None, Some("1.2.0")))),
         )];
         let harness = run(cards, None);
-        assert!(harness.query_by_label("Update").is_none());
+        assert!(harness.query_by_label("Update to build 42").is_none());
         assert!(harness.query_by_label("Update all").is_none());
     }
 
@@ -1841,7 +1924,7 @@ pub(crate) mod tests {
         let cards = vec![card(Some(installed), Some(Ok(release(Some(42), None))))];
         let harness = run(cards, None);
         harness.get_by_label("Installed by hand – update it yourself");
-        assert!(harness.query_by_label("Update").is_none());
+        assert!(harness.query_by_label("Update to build 42").is_none());
         assert!(harness.query_by_label("Update all").is_none());
     }
 
@@ -1868,7 +1951,7 @@ pub(crate) mod tests {
             Some("Cancel"),
         );
         assert_eq!(harness.state(), &vec![Action::Cancel(id)]);
-        for hidden in ["Update", "Start"] {
+        for hidden in ["Update to build 42", "Start"] {
             assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
         }
         let harness = run_with_jobs(cards, job(id, Stage::Installing), &[], None);
@@ -1882,7 +1965,7 @@ pub(crate) mod tests {
             Some(portable(Some(41))),
             Some(Ok(release(Some(42), None))),
         )];
-        for label in ["Update", "Update all", "Refresh", "Locate…"] {
+        for label in ["Update to build 42", "Update all", "Refresh", "Locate…"] {
             let other = job(AppId::Ungine, Stage::Downloading);
             let harness = run_with_jobs(cards.clone(), other, &[], Some(label));
             assert!(harness.state().is_empty(), "{label}");
@@ -1902,7 +1985,7 @@ pub(crate) mod tests {
         let harness = run_with_jobs(cards, other, &[AppId::Musiton], Some("Cancel"));
         assert_eq!(harness.state(), &vec![Action::Cancel(AppId::Musiton)]);
         harness.get_by_label("Waiting for its turn…");
-        for hidden in ["Update", "Start"] {
+        for hidden in ["Update to build 42", "Start"] {
             assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
         }
     }
@@ -1917,7 +2000,7 @@ pub(crate) mod tests {
             let mut card = card(Some(installed), Some(Ok(release(Some(42), None))));
             card.info = &PLANNED;
             let harness = run(vec![card], None);
-            for hidden in ["Download & install", "Update", "Update all"] {
+            for hidden in ["Download & install", "Update to build 42", "Update all"] {
                 assert!(harness.query_by_label(hidden).is_none(), "{hidden}");
             }
         }

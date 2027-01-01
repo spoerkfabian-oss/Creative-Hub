@@ -35,6 +35,8 @@ const GERMAN: &[(&str, &str)] = &[
     ("Start", "Starten"),
     ("Update", "Aktualisieren"),
     ("Download & install", "Installieren"),
+    ("Update to build {}", "Auf Build {} aktualisieren"),
+    ("Download: {}", "Download: {}"),
     ("More", "Mehr"),
     ("Open folder", "Ordner öffnen"),
     ("Locate…", "Ordner wählen…"),

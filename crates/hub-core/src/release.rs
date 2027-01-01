@@ -9,6 +9,8 @@ pub struct Asset {
     pub url: String,
     /// SHA-256 in lowercase hex, from GitHub's `digest` field (`None` if GitHub gave none).
     pub sha256: Option<String>,
+    /// Size in bytes (`None` if GitHub gave none).
+    pub size: Option<u64>,
 }
 
 /// The version a release tag names.
@@ -247,7 +249,13 @@ fn parse_asset(value: &serde_json::Value) -> Option<Asset> {
         .and_then(|d| d.as_str())
         .and_then(|d| d.strip_prefix("sha256:"))
         .and_then(normalize_sha256);
-    Some(Asset { name, url, sha256 })
+    let size = value.get("size").and_then(serde_json::Value::as_u64);
+    Some(Asset {
+        name,
+        url,
+        sha256,
+        size,
+    })
 }
 
 /// The SHA-256 of `asset_name` in a checksum list (`<hex>  [*]name` lines), lowercase.
@@ -525,6 +533,7 @@ mod tests {
             name: "a.zip".to_owned(),
             url: "u".to_owned(),
             sha256: Some(HEX.to_owned()),
+            size: Some(43_000_000),
         };
         let sums = format!("{other}  a.zip\n");
         assert_eq!(expected_sha256(&asset, Some(&sums)).as_deref(), Some(HEX));

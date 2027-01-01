@@ -733,6 +733,7 @@ mod tests {
                 "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-42/{name}"
             ),
             sha256: Some(sha256(file)),
+            size: Some(43_000_000),
         };
         Release {
             version: ReleaseVersion {
