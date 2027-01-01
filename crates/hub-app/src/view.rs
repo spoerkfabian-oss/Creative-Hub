@@ -453,18 +453,28 @@ pub fn hub_ui(
     prefs: Prefs,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
+    let search = search_ui(ui);
+    let chosen = jobs.chosen.unwrap_or_default();
+    // What is ticked stays in sight: the button installs all of it.
+    let found = |c: &&AppCard| matches(c.info, &search) || chosen.contains(&c.info.id);
+    let cards: Vec<_> = cards.iter().filter(found).collect();
+    if cards.is_empty() {
+        ui.weak(tr("No app found"));
+    }
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         let known = |c: &&AppCard, installed: bool| {
             let found = c.installed.as_ref();
             found.is_some_and(|i| (*i != Installed::NotInstalled) == installed)
         };
-        let looking: Vec<_> = cards.iter().filter(|c| c.installed.is_none()).collect();
-        let installed: Vec<_> = cards.iter().filter(|c| known(c, true)).collect();
-        // Without any app the window would be empty.
-        let hidden = !prefs.available && !installed.is_empty();
-        let available = cards.iter().filter(|c| !hidden && known(c, false));
-        let available: Vec<_> = available.collect();
+        let of = |wanted: &dyn Fn(&&AppCard) -> bool| -> Vec<&AppCard> {
+            cards.iter().copied().filter(|c| wanted(c)).collect()
+        };
+        let looking = of(&|c| c.installed.is_none());
+        let installed = of(&|c| known(c, true));
+        // Without any app the window would be empty; a search looks through all of them.
+        let hidden = !prefs.available && !installed.is_empty() && search.is_empty();
+        let available = of(&|c| !hidden && known(c, false));
         for (heading, cards) in [
             ("", looking),
             ("Installed", installed),
@@ -496,6 +506,33 @@ pub fn hub_ui(
         }
     });
     actions
+}
+
+/// The field that searches the apps (Ctrl+F; Escape empties it); returns what is searched for.
+fn search_ui(ui: &mut egui::Ui) -> String {
+    let id = egui::Id::unique("search of the apps");
+    let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+    let field = egui::TextEdit::singleline(&mut text)
+        .hint_text(tr("Search apps"))
+        .char_limit(60)
+        .desired_width(220.0);
+    let field = ui.add(field);
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+        field.request_focus();
+    }
+    // Escape also takes the cursor out of the field.
+    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        text.clear();
+    }
+    ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    text.trim().to_lowercase()
+}
+
+/// Whether the name or the description of the app contains `search` (in small letters).
+fn matches(info: &AppInfo, search: &str) -> bool {
+    [info.name, &tr(info.description)]
+        .iter()
+        .any(|text| text.to_lowercase().contains(search))
 }
 
 /// The buttons for installing several of the `count` apps that can be installed.
@@ -1325,6 +1362,36 @@ pub(crate) mod tests {
             "Not installed",
         ];
         assert!(labels.map(top).is_sorted());
+    }
+
+    #[test]
+    fn apps_can_be_searched() {
+        let of = |id, installed| AppCard {
+            info: hub_core::catalog::app(id).unwrap(),
+            ..card(Some(installed), None)
+        };
+        let cards = vec![
+            of(AppId::Musiton, portable(Some(41))),
+            of(AppId::Ungine, Installed::NotInstalled),
+        ];
+        let mut harness = run(cards, None);
+        let shown = |h: &Harness<'_, Vec<Action>>, name| h.query_by_label(name).is_some();
+        let both = |h: &Harness<'_, Vec<Action>>| (shown(h, "Musiton"), shown(h, "Ungine"));
+        assert_eq!(both(&harness), (true, true));
+        let mut enter = |text: &str| {
+            harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+            harness.run_steps(3);
+            let field = harness.get_by_role(egui::accesskit::Role::TextInput);
+            field.type_text(text);
+            harness.run_steps(3);
+            let found = (both(&harness), shown(&harness, "No app found"));
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(3);
+            assert_eq!(both(&harness), (true, true), "Escape shows all again");
+            found
+        };
+        assert_eq!(enter("uNGi"), ((false, true), false));
+        assert_eq!(enter("nothing like this"), ((false, false), true));
     }
 
     #[test]

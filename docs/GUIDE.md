@@ -21,6 +21,9 @@ shows the installed build and the newest one on GitHub. A card with an update sa
 - "Open terrain" (Ungine, from its build 77 on): starts the editor with the terrain window in front, after you chose a
   project.
 
+"Search apps" above the cards (Ctrl+F) shows only the apps whose name or description contains what you type, also those
+hidden under "Available"; Escape shows all again.
+
 "Install several…" installs all the apps you tick, one after the other. SysMon is for Linux only (`.deb`).
 
 ## Updates

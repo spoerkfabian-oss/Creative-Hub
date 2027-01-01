@@ -94,6 +94,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] "Settings" > "Overview": is everything fine?
 - [x] "As .zip…": a project as one file (only its own folder, owner's choice)
 - [x] A card that is up to date shows its build once; lines between the groups of settings
+- [x] "Search apps" above the cards (Ctrl+F)
 - [x] Plan for a video and pictures (`docs/SHOWCASE.md`); nothing is published before the Windows tests
 - [ ] Tried on Windows
 
