@@ -109,8 +109,6 @@ pub struct HubApp {
     unanswered: usize,
     /// New builds the user knows of: seen in the window or told on the desktop.
     known: HashMap<AppId, u64>,
-    /// The user started an app from here, so Timesaver measures from then on.
-    app_started: bool,
     /// Timesaver was asked to measure without a window.
     measuring: bool,
     /// The user's choices; shared with the thread that saves them.
@@ -235,7 +233,6 @@ impl HubApp {
             last_check: 0.0,
             unanswered,
             known,
-            app_started: false,
             measuring: false,
             prefs: Arc::new(Mutex::new(prefs)),
             place: Place::Apps,
@@ -1116,7 +1113,6 @@ impl HubApp {
             let info = card.info;
             card.message = None;
             let (installer, computer) = (services.installer, services.computer);
-            self.app_started = true;
             // Asked again each time: a second one ends at once.
             self.measuring = false;
             self.keep_measuring();
@@ -1163,9 +1159,10 @@ impl HubApp {
         self.guard_close(ctx);
     }
 
-    /// Lets Timesaver measure once an app was started here (owner: not with the computer), if the
-    /// user wants that, also again after an update of Timesaver:
-    /// the install ends the measuring, and nothing may start it before all installs are over.
+    /// Lets Timesaver measure while the hub has a window, if the user wants that; the hub without
+    /// one starts with the computer, and the measuring must not (owner). It starts again after an
+    /// update of Timesaver: the install ends it, and nothing may start it before all installs are
+    /// over.
     fn keep_measuring(&mut self) {
         const ID: AppId = AppId::Timesaver;
         let busy = self.closing
@@ -1176,7 +1173,7 @@ impl HubApp {
         let card = self.cards.iter().find(|c| c.info.id == ID);
         let installed = card.and_then(|c| c.installed.as_ref());
         let able = installed.is_some_and(|i| measure::program(i, platform).is_some());
-        let wanted = self.app_started && self.prefs().measure && able && !busy;
+        let wanted = !self.hidden && self.prefs().measure && able && !busy;
         if wanted && !self.measuring {
             let services = self.services.clone();
             worker::measure(services.installer, services.computer, self.reply.clone());
@@ -2120,8 +2117,12 @@ mod tests {
         app.set_prefs(on);
         assert!(!app.measuring, "nobody knows yet whether it is installed");
         app.cards[0].installed = Some(app.services.computer.detect(timesaver));
+        // Not without a window: that hub starts with the computer.
+        app.hidden = true;
         expect(&mut app, None);
-        // Not before the user starts an app; then each time.
+        app.hidden = false;
+        expect(&mut app, Some("true"));
+        // Again with each app the user starts: the measuring may have been ended meanwhile.
         for _ in 0..2 {
             assert!(app.start_app(AppId::Timesaver, Vec::new()));
             // The app itself and the measuring, in any order.
