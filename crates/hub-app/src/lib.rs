@@ -7,6 +7,7 @@ pub mod computer;
 pub mod demo;
 pub mod github;
 pub mod guide;
+pub mod health_view;
 pub mod icons;
 pub mod job;
 pub mod language;

@@ -100,6 +100,7 @@ fn folder_dialog(computer: Arc<Computer>) -> FolderPicker {
             Wanted::App(app) => format!("Where is {} installed?", app.name),
             Wanted::Backups => "Where shall backups go?".to_owned(),
             Wanted::Extra => "Which folder shall be backed up too?".to_owned(),
+            Wanted::Package => "Where shall the .zip file go?".to_owned(),
         };
         let language = computer.store().settings().prefs().language;
         let title = translate(language, &title);

@@ -10,6 +10,7 @@ use hub_core::measure;
 use hub_core::prefs::{Accent, CheckEvery, Choice, Prefs};
 
 use crate::computer::Computer;
+use crate::health_view::health_ui;
 use crate::job::Stage;
 use crate::language::tr;
 use crate::look;
@@ -25,6 +26,8 @@ const SWITCH: egui::Vec2 = vec2(34.0, 18.0);
 /// A section of the settings page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    /// Whether everything is fine.
+    Overview,
     /// The hub itself.
     General,
     /// Looking for builds and installing them.
@@ -40,7 +43,8 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 7] = [
+        Page::Overview,
         Page::General,
         Page::Updates,
         Page::Appearance,
@@ -51,6 +55,7 @@ impl Page {
 
     fn name(self) -> &'static str {
         match self {
+            Page::Overview => "Overview",
             Page::General => "General",
             Page::Updates => "Updates",
             Page::Appearance => "Appearance",
@@ -198,6 +203,7 @@ pub fn settings_ui(ui: &mut Ui, shown: Shown<'_>) -> Vec<Action> {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     match shown.page {
+                        Page::Overview => health_ui(ui, shown, &mut actions),
                         Page::General => general_ui(ui, shown, &mut actions),
                         Page::Updates => updates_ui(ui, shown, &mut actions),
                         Page::Appearance => appearance_ui(ui, shown, &mut actions),
@@ -306,6 +312,7 @@ fn general_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     if button_row(ui, "Guide", text, true, "Read") {
         actions.push(Action::OpenGuide(0));
     }
+    heading(ui, "When the window is closed:");
     let text = "When you close the window, a symbol stays beside the clock and goes on looking \
                 for new builds";
     if switch_row(ui, "Go on without a window", text, prefs.background) {
@@ -321,6 +328,7 @@ fn general_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             ..prefs
         }));
     }
+    heading(ui, "The list of apps:");
     let text = "Lists also the apps that you can still install";
     if switch_row(ui, "Show available apps", text, prefs.available) {
         actions.push(Action::SetPrefs(Prefs {
@@ -378,6 +386,7 @@ fn appearance_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             actions.push(Action::SetPrefs(Prefs { layout, ..prefs }));
         }
     });
+    heading(ui, "Colour and text:");
     let text = "For main buttons, chosen things and progress";
     row(ui, "Colour", text, |ui| {
         for accent in Accent::ALL.iter().rev() {
@@ -394,6 +403,7 @@ fn appearance_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             actions.push(Action::SetPrefs(Prefs { text, ..prefs }));
         }
     });
+    heading(ui, "The window:");
     let text = "Instead of the hub's own window buttons";
     if switch_row(ui, "System title bar", text, prefs.system_frame) {
         actions.push(Action::SetPrefs(Prefs {
@@ -421,15 +431,11 @@ fn color_ui(ui: &mut Ui, accent: Accent, chosen: bool) -> bool {
     response.on_hover_text(name).clicked()
 }
 
-fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
-    let Some(backups) = shown.backups else {
-        ui.weak(tr("Looking…"));
-        return;
-    };
-    let job = shown
-        .job
-        .filter(|job| job.id == HUB.id && matches!(job.stage, Stage::Saving | Stage::Restoring));
-    if let Some(job) = job {
+/// How far the hub is with a backup or a zip file, if `job` is one.
+pub fn own_job_ui(ui: &mut Ui, job: Option<JobView>, actions: &mut Vec<Action>) {
+    let own =
+        |job: &JobView| job.id == HUB.id && matches!(job.stage, Stage::Saving | Stage::Restoring);
+    if let Some(job) = job.filter(own) {
         look::area(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 job_ui(ui, job, actions);
@@ -438,6 +444,14 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
         });
         ui.add_space(8.0);
     }
+}
+
+fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
+    let Some(backups) = shown.backups else {
+        ui.weak(tr("Looking…"));
+        return;
+    };
+    own_job_ui(ui, shown.job, actions);
     if let Some(open) = shown.open {
         parts_ui(ui, open, shown, actions);
         return;
@@ -528,9 +542,14 @@ fn backup_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
     }
 }
 
-/// A small heading between rows.
+/// A line and a small heading between groups of rows.
 pub fn heading(ui: &mut Ui, text: &str) {
-    ui.add_space(8.0);
+    // The first group needs no line.
+    if ui.min_rect().height() > 1.0 {
+        ui.add_space(10.0);
+        ui.separator();
+    }
+    ui.add_space(4.0);
     ui.weak(tr(text));
     ui.add_space(4.0);
 }
@@ -628,6 +647,7 @@ fn advanced_ui(ui: &mut Ui, shown: Shown<'_>, actions: &mut Vec<Action>) {
             }
         }
     });
+    heading(ui, "If something does not work:");
     let text = "System, the hub's build and the build of every app, to paste into the chat with \
                 Claude. The hub sends nothing itself.";
     if button_row(ui, "State of the hub", text, true, "Copy") {

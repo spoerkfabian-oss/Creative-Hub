@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -32,10 +32,11 @@ use crate::view::{
 use crate::window_bar;
 use crate::worker::{
     self, back_up, bring_back, change_collections, check_releases, choose_backup_folder,
-    count_space, forget_backup_folder, install, list_builds, locate, look_closed, look_for_backups,
-    look_for_projects, open_backup, read_measurements, refresh, remove, save_auto, save_prefs,
-    save_told, start, start_with_computer, tell, update_hub, write_overview, write_report,
-    Decision, FolderPicker, Msg, Reply, Wanted, NOT_MEASURED,
+    choose_package_folder, count_space, forget_backup_folder, install, list_builds, locate,
+    look_closed, look_for_backups, look_for_projects, open_backup, pack_project, read_measurements,
+    refresh, remove, save_auto, save_prefs, save_told, start, start_with_computer, tell,
+    update_hub, write_overview, write_report, Decision, FolderPicker, Msg, Reply, Wanted,
+    NOT_MEASURED,
 };
 
 /// Shown when the window is closed while files are being replaced or removed.
@@ -334,6 +335,10 @@ impl HubApp {
                 }
                 Msg::Parts(file, contents) => {
                     self.open = Some(OpenBackup { file, contents });
+                    continue;
+                }
+                Msg::PackInto(project, folder) => {
+                    self.pack_into(project, folder);
                     continue;
                 }
                 Msg::BackupDone(text) => {
@@ -636,11 +641,12 @@ impl HubApp {
             Action::InstallChosen => self.install_chosen(),
             Action::StopChoosing => self.chosen = None,
             Action::OpenSettings(page) => {
-                if page == Page::Storage && self.place != Place::Settings(page) {
+                let new = self.place != Place::Settings(page);
+                if new && matches!(page, Page::Storage | Page::Overview) {
                     self.space = None;
                     count_space(self.services.computer.clone(), false, self.reply.clone());
                 }
-                if page == Page::Backup && self.place != Place::Settings(page) {
+                if new && matches!(page, Page::Backup | Page::Overview) {
                     self.open = None;
                     look_for_backups(self.services.computer.clone(), self.reply.clone());
                 }
@@ -661,6 +667,10 @@ impl HubApp {
                 let mut wanted = found.map_or_else(Vec::new, |c| c.projects.clone());
                 wanted.retain(|p| !projects.gone.contains(p));
                 self.open_projects(&wanted);
+            }
+            Action::PackProject(project) => {
+                let pick = self.services.pick_folder.clone();
+                choose_package_folder(pick, project, self.reply.clone());
             }
             Action::NewCollection(name) => {
                 self.change_collections(move |s| s.add_collection(&name));
@@ -739,6 +749,17 @@ impl HubApp {
         let progress = Arc::new(progress);
         self.job = Some((AppId::Hub, progress.clone()));
         Some(progress)
+    }
+
+    /// Packs `project` into a zip file in `folder`.
+    fn pack_into(&mut self, project: Project, folder: PathBuf) {
+        let Some(progress) = self.start_backup(Progress::default()) else {
+            self.notice = Some("Please wait until the other work is finished".to_owned());
+            return;
+        };
+        progress.set_saving(true);
+        let computer = self.services.computer.clone();
+        pack_project(computer, project, folder, progress, self.reply.clone());
     }
 
     /// Lets the user choose a folder for backups or one more to back up.
@@ -1316,7 +1337,7 @@ impl eframe::App for HubApp {
                             open: self.open.as_ref(),
                         },
                     ),
-                    Place::Projects => projects_ui(ui, self.projects.as_ref()),
+                    Place::Projects => projects_ui(ui, self.projects.as_ref(), jobs.running),
                     Place::Guide(chapter) => guide_ui(ui, chapter),
                     Place::Apps => hub_ui(ui, &self.cards, &computer.env, jobs, prefs),
                 }
@@ -1335,7 +1356,6 @@ impl eframe::App for HubApp {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use hub_core::backup::{Contents, UserDirs};
     use hub_core::catalog::AppInfo;
@@ -2367,6 +2387,38 @@ mod tests {
         assert!(!notice.contains("Not brought back"), "{notice}");
         app.execute(Action::CloseBackup);
         assert!(app.open.is_none());
+    }
+
+    #[test]
+    fn a_project_is_packed_into_the_chosen_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app(&tmp);
+        let song = tmp.path().join("songs/First.musiton");
+        std::fs::create_dir(tmp.path().join("songs")).unwrap();
+        std::fs::write(&song, "song").unwrap();
+        let target = tmp.path().join("usb");
+        std::fs::create_dir(&target).unwrap();
+        let picked = target.clone();
+        app.services.pick_folder = Arc::new(move |_| Some(picked.clone()));
+        let project = Project {
+            app: AppId::Musiton,
+            path: song,
+        };
+        app.execute(Action::PackProject(project.clone()));
+        take_next(&mut app);
+        assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Saving));
+        app.pack_into(project.clone(), target.clone());
+        assert!(app.notice.is_some(), "one after the other");
+        finish(&mut app);
+        let result = app.backup_result.clone().unwrap();
+        assert!(result.starts_with("Packed: "), "{result}");
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 1);
+
+        std::fs::remove_file(&project.path).unwrap();
+        app.pack_into(project, target);
+        finish(&mut app);
+        let result = app.backup_result.clone().unwrap();
+        assert!(result.starts_with("The project was not packed: "));
     }
 
     #[test]

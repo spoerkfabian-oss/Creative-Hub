@@ -8,8 +8,8 @@ use hub_core::projects::{recent, Collection, Project, Used};
 use crate::computer::Computer;
 use crate::language::tr;
 use crate::look;
-use crate::settings_view::{ago, heading, plain_row, row};
-use crate::view::Action;
+use crate::settings_view::{ago, heading, own_job_ui, plain_row, row};
+use crate::view::{Action, JobView};
 
 /// The projects of all apps.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -43,8 +43,8 @@ fn app_name(project: &Project) -> &'static str {
     app_info(project.app).map_or("", |app| app.name)
 }
 
-/// Draws the page; returns the actions the user triggered this frame.
-pub fn projects_ui(ui: &mut Ui, projects: Option<&Projects>) -> Vec<Action> {
+/// Draws the page; returns the actions the user triggered this frame. `job`: what runs.
+pub fn projects_ui(ui: &mut Ui, projects: Option<&Projects>, job: Option<JobView>) -> Vec<Action> {
     let mut actions = Vec::new();
     let Some(projects) = projects else {
         ui.weak(tr("Looking…"));
@@ -54,9 +54,11 @@ pub fn projects_ui(ui: &mut Ui, projects: Option<&Projects>) -> Vec<Action> {
     area.show(ui, |ui| {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
+            own_job_ui(ui, job, &mut actions);
+            let busy = job.is_some();
             heading(ui, "Collections:");
             for collection in &projects.collections {
-                collection_ui(ui, collection, &projects.gone, &mut actions);
+                collection_ui(ui, collection, &projects.gone, busy, &mut actions);
                 ui.add_space(6.0);
             }
             new_collection_ui(ui, &mut actions);
@@ -67,7 +69,7 @@ pub fn projects_ui(ui: &mut Ui, projects: Option<&Projects>) -> Vec<Action> {
                 ));
             }
             for used in &projects.recent {
-                recent_ui(ui, used, projects, &mut actions);
+                recent_ui(ui, used, projects, busy, &mut actions);
             }
         });
     });
@@ -78,6 +80,7 @@ fn collection_ui(
     ui: &mut Ui,
     collection: &Collection,
     gone: &[Project],
+    busy: bool,
     actions: &mut Vec<Action>,
 ) {
     let name = &collection.name;
@@ -107,6 +110,7 @@ fn collection_ui(
             if ui.add_enabled(!missing, Button::new(tr("Open"))).clicked() {
                 actions.push(Action::OpenProject(project.clone()));
             }
+            pack_ui(ui, project, !missing && !busy, actions);
             if ui.button(tr("Take out")).clicked() {
                 actions.push(Action::ChangeCollection(name.clone(), project.clone()));
             }
@@ -134,7 +138,17 @@ fn new_collection_ui(ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.data_mut(|d| d.insert_temp(id, name));
 }
 
-fn recent_ui(ui: &mut Ui, used: &Used, projects: &Projects, actions: &mut Vec<Action>) {
+/// The button that packs `project`.
+fn pack_ui(ui: &mut Ui, project: &Project, enabled: bool, actions: &mut Vec<Action>) {
+    let button = ui.add_enabled(enabled, Button::new(tr("As .zip…")));
+    let hint = "Packs the project into one file, to keep or to give away. Sounds and pictures \
+                that lie elsewhere are not in it.";
+    if button.on_hover_text(tr(hint)).clicked() {
+        actions.push(Action::PackProject(project.clone()));
+    }
+}
+
+fn recent_ui(ui: &mut Ui, used: &Used, projects: &Projects, busy: bool, actions: &mut Vec<Action>) {
     let project = &used.project;
     let mut text = app_name(project).to_owned();
     if used.at > 0 {
@@ -145,6 +159,7 @@ fn recent_ui(ui: &mut Ui, used: &Used, projects: &Projects, actions: &mut Vec<Ac
         if ui.button(tr("Open")).clicked() {
             actions.push(Action::OpenProject(project.clone()));
         }
+        pack_ui(ui, project, !busy, actions);
         let mut free = projects.collections.iter();
         let mut free = free.by_ref().filter(|c| !c.projects.contains(project));
         let Some(first) = free.next() else {
@@ -180,7 +195,7 @@ mod tests {
     fn run(projects: Option<Projects>, typed: Option<&str>, clicks: &[&str]) -> Vec<Action> {
         let mut harness = Harness::new_ui_state(
             move |ui, actions: &mut Vec<Action>| {
-                actions.extend(projects_ui(ui, projects.as_ref()));
+                actions.extend(projects_ui(ui, projects.as_ref(), None));
             },
             Vec::new(),
         );
@@ -221,6 +236,8 @@ mod tests {
         };
         let click = |clicks: &[&str]| run(Some(projects.clone()), None, clicks);
         assert_eq!(click(&["Open"]), [Action::OpenProject(song.clone())]);
+        let pack = Action::PackProject(song.clone());
+        assert_eq!(click(&["As .zip…"]), [pack]);
         let add = Action::ChangeCollection("Maze".to_owned(), song.clone());
         // The entry of the menu lies above the title of the collection.
         assert_eq!(click(&["Add to…", "Maze"]), [add]);
