@@ -2,6 +2,7 @@
 //! other apps run. Its side is described in `docs/MEASUREMENTS.md` of its repository.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::backup::UserDirs;
 use crate::catalog::{app, AppId, Platform};
@@ -58,9 +59,18 @@ pub fn summary(dirs: &UserDirs) -> Option<PathBuf> {
     Some(folder(dirs)?.join("summary.md"))
 }
 
+/// Held while `collect.off` is read and changed: a job and the user's click may come together.
+static OFF: Mutex<()> = Mutex::new(());
+
+/// Waits until nobody else changes `collect.off`.
+fn alone() -> MutexGuard<'static, ()> {
+    OFF.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Notes whether the user wants to be measured: while the file `collect.off` is there, neither
 /// Timesaver's window nor `--collect` measures (from the build after 22 on).
 pub fn allow(dirs: &UserDirs, on: bool) -> std::io::Result<()> {
+    let _alone = alone();
     let Some(off) = off_file(dirs) else {
         return Ok(());
     };
@@ -115,6 +125,7 @@ pub struct Paused(UserDirs);
 /// Forbids the measuring for a moment. A file that is there already stays as it is, also
 /// afterwards: then the user does not want it.
 pub fn pause(dirs: &UserDirs) -> Paused {
+    let _alone = alone();
     if let Some(off) = off_file(dirs).filter(|off| !off.exists()) {
         // Without it an app that opens at the wrong moment can only make the update fail.
         if write(&off, FOR_A_MOMENT).is_err() {
@@ -133,6 +144,7 @@ impl Drop for Paused {
 
 /// Allows the measuring again if only a [`pause`] forbade it, also one of a hub that was killed.
 pub fn end_pause(dirs: &UserDirs) {
+    let _alone = alone();
     let Some(off) = off_file(dirs) else {
         return;
     };

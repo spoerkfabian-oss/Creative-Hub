@@ -121,7 +121,7 @@ impl System for RealSystem {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // No console window for PowerShell.
+            // No console window for `reg` and the like.
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             run.creation_flags(CREATE_NO_WINDOW);
             if let Some(arg) = &command.raw_arg {

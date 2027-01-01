@@ -23,8 +23,8 @@ crates/
 │  └─ source.rs    # ReleaseSource trait, MockSource for tests and the demo
 └─ hub-app/    # the window (egui/eframe), binary `creative-hub`
    ├─ app.rs       # HubApp (eframe::App): holds the cards, drains the channel, execute(Action)
-    ├─ app/         # its parts: install.rs (one app after the other), backup.rs, news.rs, tests.rs
-       (large files keep their tests beside them: view/tests.rs, job/tests.rs, backup/tests.rs)
+   ├─ app/         # its parts: install.rs (one app after the other), backup.rs, news.rs, tests.rs
+   │               # (large files keep their tests beside them: view/tests.rs, job/tests.rs, backup/tests.rs)
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ settings_view.rs # the settings page; pure drawing like view.rs
    ├─ health_view.rs # the overview on the settings page: is everything fine?
