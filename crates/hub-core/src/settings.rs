@@ -29,6 +29,8 @@ pub struct Settings {
     stopped: BTreeMap<&'static str, u64>,
     /// Newest builds the user was told of or saw in the window.
     told: BTreeMap<&'static str, u64>,
+    /// Apps still to be updated once the updated hub has started.
+    waiting: BTreeSet<&'static str>,
     prefs: Prefs,
     /// Where backups go.
     backup_folder: Option<PathBuf>,
@@ -146,6 +148,16 @@ impl Settings {
         self.told.insert(id.key(), build);
     }
 
+    /// Whether `id` is still to be updated once the updated hub has started.
+    pub fn waiting(&self, id: AppId) -> bool {
+        self.waiting.contains(id.key())
+    }
+
+    /// Remembers which apps the updated hub updates after its start; replaces the last ones.
+    pub fn set_waiting(&mut self, apps: &[AppId]) {
+        self.waiting = apps.iter().map(|id| id.key()).collect();
+    }
+
     /// The user's choices on the settings page.
     pub fn prefs(&self) -> Prefs {
         self.prefs
@@ -246,6 +258,9 @@ impl Settings {
             if app["auto"] == true {
                 settings.auto.insert(id.key());
             }
+            if app["waiting"] == true {
+                settings.waiting.insert(id.key());
+            }
             if let Some(build) = app["skipped"].as_u64() {
                 settings.skip(id, build);
             }
@@ -287,6 +302,9 @@ impl Settings {
             }
             if self.auto(id) {
                 app.insert("auto".to_owned(), json!(true));
+            }
+            if self.waiting(id) {
+                app.insert("waiting".to_owned(), json!(true));
             }
             if let Some(build) = self.skipped(id) {
                 app.insert("skipped".to_owned(), json!(build));
@@ -515,6 +533,7 @@ mod tests {
                 });
                 s.change_auto(AppId::Musiton);
                 s.tell(AppId::Musiton, 44);
+                s.set_waiting(&[AppId::Musiton]);
                 s.set_backup_folder(PathBuf::from("/usb"));
                 s.add_collection("Maze");
                 s.change_collection("Maze", song.clone());
@@ -535,6 +554,8 @@ mod tests {
         assert!(again.settings().auto(AppId::Musiton));
         assert_eq!(again.settings().stopped(AppId::Musiton), Some(43));
         assert_eq!(again.settings().told(AppId::Musiton), Some(44));
+        assert!(again.settings().waiting(AppId::Musiton));
+        assert!(!again.settings().waiting(AppId::Ungine));
         store
             .change(|s| s.set_record(AppId::Musiton, None))
             .unwrap();

@@ -32,7 +32,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Refuse while the app runs; "Locate…" to choose an install folder by hand (saved)
 - [ ] Tried on Windows: Musiton setup and portable, Ungine with the administrator prompt accepted and declined
 - [x] Tried on Linux with a `.deb` (owner's laptop, Musiton, 2026-12-23)
-- [ ] Tried on Fedora with an `.rpm`
+- [x] Tried on Fedora with an `.rpm` (Fedora 45 without a desktop and without the password window)
 
 ## Phase 3 – Update all
 - [x] One app after the other, progress on each card; one failure does not stop the rest
@@ -57,7 +57,7 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] SysMon can be updated while only its background process runs
 - [x] Tried on Linux with a `.deb`: message, removal, SysMon update, going back to an older build
 - [ ] Tried on Windows: message, removal of Musiton and of Ungine (administrator prompt), going back
-- [ ] Tried on Fedora: going back (whether `dnf install` takes an older file)
+- [x] Tried on Fedora: going back (`dnf install` takes an older file; Fedora 45 without a desktop)
 
 ## Phase 7 – The suite's window buttons
 - [x] Own minimize, full size and close buttons in the top row, as in Musiton; the row moves the window, the edges resize it

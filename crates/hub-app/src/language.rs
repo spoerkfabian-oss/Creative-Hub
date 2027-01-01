@@ -103,6 +103,8 @@ const GERMAN: &[(&str, &str)] = &[
     ("Creative Hub build {} is installed: close this window and start it again", "Creative Hub Build {} ist installiert: Schließe dieses Fenster und starte den Hub neu"),
     ("Creative Hub build {} is out (you have build {})", "Creative Hub Build {} ist da (du hast Build {})"),
     ("Update the hub", "Hub aktualisieren"),
+    ("The apps could not be updated yet: click \"Update all\" again later", "Die Apps konnten noch nicht aktualisiert werden: Klicke später noch einmal auf „Alle aktualisieren“"),
+    ("Creative Hub comes first: it closes, starts again and goes on with the apps", "Creative Hub kommt zuerst: Er schließt sich, startet neu und macht mit den Apps weiter"),
     ("Creative Hub closes and starts again", "Creative Hub schließt sich und startet neu"),
     ("Creative Hub can be closed as soon as this is finished", "Creative Hub kann geschlossen werden, sobald das hier fertig ist"),
     ("Open Creative Hub to update", "Öffne Creative Hub zum Aktualisieren"),

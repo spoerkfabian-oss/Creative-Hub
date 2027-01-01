@@ -31,7 +31,7 @@ hidden under "Available"; Escape shows all again.
 While the window is open, the hub looks for new builds every 6 hours (see "Settings") and reports them on the desktop if
 you are working in another window.
 
-"Update all" updates one app after the other; if one fails, the others go on. It leaves out apps whose installed build is
+"Update all" updates the hub first if it is outdated (it closes, starts again and goes on by itself), then one app after the other; if one fails, the others go on. It leaves out apps whose installed build is
 unknown and folders the hub has to ask about first. If an app is still open, its update waits and starts when you close
 it, as long as the hub stays open. When a newer hub is out, a line at the top offers "Update the hub".
 

@@ -26,18 +26,21 @@ use crate::look;
 use crate::projects_view::{projects_ui, Projects};
 use crate::settings_view::{settings_ui, Backups, OpenBackup, Page, Shown, Space};
 use crate::view::{
-    header_ui, hub_has_news, hub_ui, hub_update_ui, latest_text, Action, AppCard, JobView, Jobs,
-    Place, Question,
+    header_ui, hub_has_news, hub_in_update_all, hub_ui, hub_update_ui, latest_text, Action,
+    AppCard, JobView, Jobs, Place, Question,
 };
 use crate::window_bar;
 use crate::worker::{
     self, back_up, bring_back, change_collections, check_releases, choose_backup_folder,
-    choose_package_folder, count_space, forget_backup_folder, install, list_builds, locate,
-    look_closed, look_for_backups, look_for_projects, open_backup, pack_project, read_measurements,
-    refresh, remove, save_auto, save_prefs, save_told, start, start_with_computer, tell,
-    update_hub, write_overview, write_report, Decision, FolderPicker, Msg, Reply, Wanted,
-    NOT_MEASURED,
+    choose_package_folder, count_space, forget_backup_folder, forget_waiting, install, list_builds,
+    locate, look_closed, look_for_backups, look_for_projects, open_backup, pack_project,
+    read_measurements, refresh, remove, restart_hub, save_auto, save_prefs, save_told, start,
+    start_with_computer, tell, update_hub, write_overview, write_report, Decision, FolderPicker,
+    Msg, Reply, Wanted, NOT_MEASURED,
 };
+
+/// Shown when the updated hub cannot go on with "Update all".
+const NOT_ALL: &str = "The apps could not be updated yet: click \"Update all\" again later";
 
 /// Shown when the window is closed while files are being replaced or removed.
 const NOT_NOW: &str = "Creative Hub can be closed as soon as this is finished";
@@ -83,6 +86,8 @@ pub struct HubApp {
     rx: mpsc::Receiver<Msg>,
     job: Option<(AppId, Arc<Progress>)>,
     batch: Option<Batch>,
+    /// Apps that the hub before its own update left to this one: "Update all" goes on with them.
+    left: Vec<AppId>,
     /// What the running job installs.
     installing: Option<Pending>,
     /// Installs that wait until their apps are closed.
@@ -201,6 +206,14 @@ impl HubApp {
             Some((card.info.id, build))
         });
         let tried = tried.collect();
+        let left: Vec<_> = {
+            let store = services.computer.store();
+            let apps = catalog().iter().map(|a| a.id);
+            apps.filter(|id| store.settings().waiting(*id)).collect()
+        };
+        if !left.is_empty() {
+            forget_waiting(services.computer.clone());
+        }
         let unanswered = services.computer.checked().count();
         let known = {
             let store = services.computer.store();
@@ -220,6 +233,7 @@ impl HubApp {
             rx,
             job: None,
             batch: None,
+            left,
             installing: None,
             pending: Vec::new(),
             next_look: 0.0,
@@ -282,6 +296,7 @@ impl HubApp {
     pub fn finish(&mut self) -> bool {
         self.closing = true;
         self.batch = None;
+        self.left.clear();
         self.pending.clear();
         if let Some((_, progress)) = &self.job {
             progress.leave();
@@ -357,6 +372,10 @@ impl HubApp {
                 }
                 Msg::Notice(text) => {
                     self.notice = Some(text);
+                    continue;
+                }
+                Msg::HubInstalled => {
+                    self.restart();
                     continue;
                 }
                 msg => msg,
@@ -443,9 +462,26 @@ impl HubApp {
         }
     }
 
+    /// Starts the updated hub and leaves the waiting updates to it. The job goes on: nothing
+    /// else may start before the new hub does.
+    fn restart(&mut self) {
+        // Nobody can take them out here any more; they come back if the new hub does not start.
+        let waiting = self.batch.as_mut().map(|b| std::mem::take(&mut b.waiting));
+        self.left = waiting.unwrap_or_default();
+        // Updates that wait until their app is closed would be lost with this hub.
+        let pending = self.pending.iter();
+        let pending = pending.filter(|p| !p.new && p.older.is_none());
+        let all = pending.map(|p| p.id).chain(self.left.iter().copied());
+        let (services, reply) = (self.services.clone(), self.reply.clone());
+        restart_hub(services.installer, services.computer, all.collect(), reply);
+    }
+
     /// Makes room for the next job and starts it if "Update all" runs.
     fn job_ended(&mut self, updated: bool) {
-        self.job = None;
+        let hub = self.job.take().is_some_and(|(id, _)| id == AppId::Hub);
+        if let (true, Some(batch)) = (hub, &mut self.batch) {
+            batch.waiting.append(&mut self.left);
+        }
         self.notice = None;
         if let Some(batch) = &mut self.batch {
             if updated {
@@ -477,17 +513,45 @@ impl HubApp {
         }
     }
 
-    /// Updates every app that has an update, one after the other.
+    /// Updates the hub and every app that has an update, one after the other. The hub comes
+    /// first: it starts again and goes on with the others ([`HubApp::go_on_with_left`]).
     fn update_all(&mut self) {
         if self.job.is_some() {
             return;
         }
+        self.left.clear();
         let env = &self.services.computer.env;
         let updates = self.cards.iter();
         // An app that waits already may wait for an older build.
         let updates = updates.filter(|c| c.closing.is_none() && c.in_update_all(env));
+        let hub = self.hub_in_update_all().then_some(AppId::Hub);
+        let waiting = hub.into_iter().chain(updates.map(|c| c.info.id)).collect();
+        self.start_batch(waiting, false, false);
+    }
+
+    /// Whether "Update all" updates the hub too.
+    fn hub_in_update_all(&self) -> bool {
+        let computer = &self.services.computer;
+        let own = self.own.as_ref().zip(computer.hub.as_ref());
+        own.is_some_and(|(own, hub)| hub_in_update_all(own, hub.build, &computer.env))
+    }
+
+    /// Goes on with "Update all" after the hub's own update, once all answers are there.
+    fn go_on_with_left(&mut self) {
+        let busy = self.job.is_some() || self.batch.is_some() || self.closing;
+        if self.left.is_empty() || busy || self.unanswered > 0 {
+            return;
+        }
+        let left = std::mem::take(&mut self.left);
+        let env = &self.services.computer.env;
+        let cards = self.cards.iter().filter(|c| left.contains(&c.info.id));
+        let unknown = cards.clone().any(|c| matches!(c.latest, Some(Err(_))));
+        let updates = cards.filter(|c| c.closing.is_none() && c.in_update_all(env));
         let waiting = updates.map(|c| c.info.id).collect();
         self.start_batch(waiting, false, false);
+        if unknown && self.batch.is_none() {
+            self.notice = Some(NOT_ALL.to_owned());
+        }
     }
 
     /// Installs the chosen apps, one after the other.
@@ -1175,6 +1239,7 @@ impl HubApp {
         self.ask_for_missed();
         self.look_for_closed(now);
         self.tell_news(ctx);
+        self.go_on_with_left();
         self.update_by_itself();
         self.keep_measuring();
         self.guard_close(ctx);
@@ -1189,6 +1254,7 @@ impl HubApp {
         let busy = self.closing
             || self.job.is_some()
             || !self.pending.is_empty()
+            || !self.left.is_empty()
             || self.batch.as_ref().is_some_and(|b| !b.waiting.is_empty());
         let platform = self.services.computer.env.platform;
         let card = self.cards.iter().find(|c| c.info.id == ID);
@@ -1208,6 +1274,7 @@ impl HubApp {
             return;
         }
         // Whoever closes the window does not want further updates to start.
+        self.left.clear();
         if let Some(batch) = &mut self.batch {
             batch.waiting.clear();
         }
@@ -1303,7 +1370,15 @@ impl eframe::App for HubApp {
                 let jobs = self.jobs();
                 let env = &self.services.computer.env;
                 let frame = prefs.system_frame;
-                header_ui(ui, &self.cards, env, jobs, frame, self.place)
+                header_ui(
+                    ui,
+                    &self.cards,
+                    env,
+                    jobs,
+                    frame,
+                    self.place,
+                    self.hub_in_update_all(),
+                )
             })
             .inner;
         if let (Some(own), Some(hub)) = (&self.own, &self.services.computer.hub) {
@@ -2608,10 +2683,14 @@ mod tests {
         let settings = tmp.path().join("settings.json");
         let computer = Computer::new(env(), None, settings).with_hub(Some(hub));
         app.services.computer = Arc::new(computer);
+        let mut new = release(Some(42), None);
+        for asset in &mut new.assets {
+            asset.name = "CreativeHub-portable.zip".to_owned();
+        }
         app.own = Some(AppCard {
             info: &HUB,
             installed: Some(portable(Some(41))),
-            latest: Some(Ok(release(Some(42), None))),
+            latest: Some(Ok(new)),
             message: None,
             asking: None,
             builds: None,
@@ -2631,6 +2710,10 @@ mod tests {
         // No app is installed meanwhile.
         app.execute(Action::Update(AppId::Musiton));
         assert_eq!(app.job_view().map(|j| j.id), Some(AppId::Hub));
+        let msg = app.rx.recv().unwrap();
+        assert!(matches!(msg, Msg::HubInstalled));
+        app.reply.tx.send(msg).unwrap();
+        app.drain();
         let msg = app.rx.recv().unwrap();
         assert!(matches!(msg, Msg::HubUpdated));
         app.reply.tx.send(msg).unwrap();
@@ -2656,11 +2739,80 @@ mod tests {
     }
 
     #[test]
-    fn update_all_leaves_the_hub_alone() {
+    fn update_all_starts_with_the_hub_and_the_new_one_goes_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut old = app_with_hub(&tmp, "creative-hub.exe");
+        old.execute(Action::UpdateAll);
+        assert_eq!(order(&old), (Some(AppId::Hub), &[AppId::Musiton][..]));
+        // The files were replaced; the new hub has started.
+        take_next(&mut old);
+        take_next(&mut old);
+        assert!(old.closing);
+        let settings = tmp.path().join("settings.json");
+        let saved = || hub_core::settings::Store::load(settings.clone());
+        assert!(saved().settings().waiting(AppId::Musiton));
+
+        let services = Services {
+            computer: Arc::new(Computer::new(env(), None, settings.clone())),
+            ..old.services.clone()
+        };
+        let mut new = HubApp::new(services, egui::Context::default());
+        assert_eq!(new.left, [AppId::Musiton]);
+        new.cards = app(&tmp).cards;
+        new.go_on_with_left();
+        assert!(new.job.is_none(), "not before all answers are there");
+        new.unanswered = 0;
+        let known = new.cards[0].latest.replace(Err(FetchError::RateLimited));
+        new.go_on_with_left();
+        assert_eq!(new.notice.as_deref(), Some(NOT_ALL));
+        new.cards[0].latest = known;
+        new.left = vec![AppId::Musiton];
+        new.go_on_with_left();
+        assert_eq!(order(&new), (Some(AppId::Musiton), &[][..]));
+        assert!(new.left.is_empty(), "only once");
+    }
+
+    #[test]
+    fn update_all_goes_on_with_the_apps_if_the_hub_cannot_be_updated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_hub(&tmp, "creative-hub.exe");
+        app.reply.tx = mpsc::channel().0;
+        app.execute(Action::UpdateAll);
+        // Its files were replaced, but it does not start.
+        app.restart();
+        assert_eq!(order(&app), (Some(AppId::Hub), &[][..]), "too late");
+        end_job(&mut app, Err(JobError::Other("no".to_owned())));
+        assert_eq!(order(&app), (Some(AppId::Musiton), &[][..]));
+    }
+
+    #[test]
+    fn an_update_that_waits_for_its_app_is_left_to_the_new_hub() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = app_with_hub(&tmp, "creative-hub.exe");
+        app.pending.push(Pending {
+            id: AppId::Musiton,
+            new: false,
+            older: None,
+            auto: false,
+        });
+        app.execute(Action::Update(AppId::Hub));
+        take_next(&mut app);
+        take_next(&mut app);
+        let store = app.services.computer.store();
+        assert!(store.settings().waiting(AppId::Musiton));
+    }
+
+    #[test]
+    fn an_app_taken_out_is_not_left_to_the_new_hub() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = app_with_hub(&tmp, "creative-hub.exe");
         app.execute(Action::UpdateAll);
-        assert_eq!(order(&app), (Some(AppId::Musiton), &[][..]));
+        app.execute(Action::Cancel(AppId::Musiton));
+        take_next(&mut app);
+        take_next(&mut app);
+        assert!(app.closing);
+        let store = app.services.computer.store();
+        assert!(!store.settings().waiting(AppId::Musiton));
     }
 
     #[test]

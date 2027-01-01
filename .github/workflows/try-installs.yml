@@ -1,0 +1,33 @@
+name: Try installs
+
+# Installs, updates, takes back and removes every published app on a real Windows computer, with
+# the hub's own code. Nothing is published. By hand, or when the trial itself changes.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths:
+      - .github/workflows/try-installs.yml
+      - crates/hub-app/examples/try_installs.rs
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # See ci.yml.
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Try every app
+        run: cargo run --example try_installs
