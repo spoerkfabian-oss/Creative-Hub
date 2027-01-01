@@ -304,7 +304,7 @@ static CATALOG: [AppInfo; 8] = [
             setup: exact("Soundify-setup.exe"),
             portable: None,
             deb: exact("Soundify-amd64.deb"),
-            rpm: None,
+            rpm: exact("Soundify-x86_64.rpm"),
             tar_gz: exact("Soundify-linux-x86_64.tar.gz"),
         },
         hint: Some("Close Musiton and other DAWs first: the plugins are replaced too"),

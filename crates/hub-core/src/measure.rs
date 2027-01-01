@@ -66,6 +66,10 @@ pub fn allow(dirs: &UserDirs, on: bool) -> std::io::Result<()> {
     if !on {
         return write(&off, "");
     }
+    if for_a_moment(&off) {
+        // The job that forbade it allows it again.
+        return Ok(());
+    }
     match std::fs::remove_file(off) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -88,6 +92,11 @@ fn write(file: &Path, text: &str) -> std::io::Result<()> {
 /// What is in the file while the hub forbids the measuring only for a moment.
 const FOR_A_MOMENT: &str = "Creative Hub is replacing Timesaver";
 
+/// Whether the file `off` comes from a [`pause`].
+fn for_a_moment(off: &Path) -> bool {
+    std::fs::read_to_string(off).is_ok_and(|text| text == FOR_A_MOMENT)
+}
+
 /// Nothing starts the measuring until this is dropped. Needed while Timesaver's files are
 /// replaced: every measured app starts it by itself when it opens, and Windows cannot replace a
 /// running program.
@@ -99,7 +108,10 @@ pub struct Paused(UserDirs);
 pub fn pause(dirs: &UserDirs) -> Paused {
     if let Some(off) = off_file(dirs).filter(|off| !off.exists()) {
         // Without it an app that opens at the wrong moment can only make the update fail.
-        let _ = write(&off, FOR_A_MOMENT);
+        if write(&off, FOR_A_MOMENT).is_err() {
+            // Half written it would count as the user's choice.
+            let _ = std::fs::remove_file(off);
+        }
     }
     Paused(dirs.clone())
 }
@@ -112,8 +124,7 @@ impl Drop for Paused {
 
 /// Allows the measuring again if only a [`pause`] forbade it, also one of a hub that was killed.
 pub fn end_pause(dirs: &UserDirs) {
-    let paused = |off: &PathBuf| std::fs::read_to_string(off).is_ok_and(|t| t == FOR_A_MOMENT);
-    if let Some(off) = off_file(dirs).filter(paused) {
+    if let Some(off) = off_file(dirs).filter(|off| for_a_moment(off)) {
         let _ = std::fs::remove_file(off);
     }
 }
@@ -177,6 +188,8 @@ mod tests {
         assert!(off.exists());
         allow(&dirs, true).unwrap();
         let paused = pause(&dirs);
+        allow(&dirs, true).unwrap();
+        assert!(off.exists(), "switching it on does not end the pause");
         allow(&dirs, false).unwrap();
         drop(paused);
         assert!(off.exists());

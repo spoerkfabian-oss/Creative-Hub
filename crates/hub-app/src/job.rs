@@ -216,6 +216,8 @@ pub trait Installer: Send + Sync {
 const LOOKS: usize = 30;
 
 /// Keeps the apps from starting the measuring again while `app`, if it is Timesaver, is replaced.
+/// Only after the download, when the window can no longer be closed, and only with the work lock:
+/// whoever holds that deletes what a killed hub left over.
 fn pause_measuring(computer: &Computer, app: &AppInfo) -> Option<measure::Paused> {
     (app.id == AppId::Timesaver).then(|| measure::pause(&computer.dirs))
 }
@@ -365,7 +367,6 @@ pub fn install(
         .filter(|_| app.verified)
         .ok_or_else(|| JobError::Other("There is no download for this system".to_owned()))?;
     check_address(app, asset)?;
-    let _paused = pause_measuring(computer, app);
     stop_measuring(system, computer, app, &before)?;
     check_closed(system, computer, app, &before)?;
     let (work, _lock) = computer.lock_work_dir()?.ok_or_else(|| {
@@ -479,6 +480,7 @@ fn install_in(
             zone!("Unpack");
             unpack(&file, &work.join("files"), program)?
         };
+        let _paused = pause_measuring(computer, app);
         // The download took a while: the user may have started the app meanwhile.
         stop_measuring(system, computer, app, before)?;
         check_closed(system, computer, app, before)?;
@@ -498,6 +500,7 @@ fn install_in(
             }
         }
         .ok_or_else(|| JobError::Other("This system has no package manager".to_owned()))?;
+        let _paused = pause_measuring(computer, app);
         stop_measuring(system, computer, app, before)?;
         check_closed(system, computer, app, before)?;
         progress.begin_install(true)?;
@@ -858,7 +861,7 @@ mod tests {
         // Before the download, and again after it.
         assert_eq!(commands[..2], [stop.clone(), stop]);
         assert!(commands[2].program.ends_with("Timesaver-setup.exe"));
-        assert_eq!(*fake.seen.lock().unwrap(), [true; 3]);
+        assert_eq!(*fake.seen.lock().unwrap(), [false, true, true]);
         assert!(!off.exists());
     }
 
