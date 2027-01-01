@@ -26,6 +26,8 @@ const GERMAN: &[(&str, &str)] = &[
     ("Available", "Verfügbar"),
     ("Install 1 app", "1 App installieren"),
     ("Install {} apps", "{} Apps installieren"),
+    ("Search apps", "Apps suchen"),
+    ("No app found", "Keine App gefunden"),
     ("Install several…", "Mehrere installieren…"),
     ("Cancel", "Abbrechen"),
     ("Close", "Schließen"),

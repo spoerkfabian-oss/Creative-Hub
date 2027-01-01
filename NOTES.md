@@ -11,7 +11,7 @@
 
 - 2026-12-26: The hub takes ideas for its layout from ArtCraft and the ArtCraft Toolbox (sections "Installed" and "Available", icons, a menu per app). Ideas only: no code, pictures or icons are taken over. Corners stay square, colours and font stay the suite's. Only the hub for now, not the other apps.
 - 2027-01-01: All READMEs of the suite get the same layout, with pictures and a German version (`README.de.md`, an exception to "documentation in English"). The layout is in the Knowledge repository, `Creative-Hub-Handover.md`. Each app's session changes its own; Vaultiton waits until the owner opens a session for it.
-- 2027-01-01: Picked for the hub: overview, project as `.zip` (only the project's folder), tidier cards and settings. Not picked: last projects on the main page.
+- 2027-01-01: Picked for the hub: overview, project as `.zip` (only the project's folder), tidier cards and settings. Not picked: last projects on the main page. Later that day: a search field for the apps. A draft of a web page for the suite stays outside this repository until the owner wants it public.
 
 ## Contracts with the app projects
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).

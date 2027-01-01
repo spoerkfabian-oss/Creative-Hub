@@ -10,6 +10,23 @@ A plan for the owner (2027-01-01: "prepare now"). Nothing is published by it. Re
 Say only what was tried. No numbers (memory, start time, speed) unless they were measured on a named computer with a
 published build.
 
+## Measured
+
+Creative Hub `build-26` on 2027-01-01, on a Linux cloud computer (Xeon 2.3 GHz, 4 cores, 16 GB) without a graphics card
+and without a connection to GitHub, 6 starts:
+
+| What | Value |
+|---|---|
+| Setup for Windows | 5.9 MB |
+| Package for Ubuntu / Fedora | 6.2 MB / 9.0 MB |
+| From start to the first picture | about 0.3 s (the first start 0.4 s) |
+| Memory with the window open | about 135 MB, with pictures drawn by the processor |
+| Load when nothing happens | about 0.1 % of one core |
+
+The sizes can be quoted. Start time and memory are only a first hint: a computer with a graphics card gives other numbers,
+so measure them again on the owner's own one (named, published build) before they are shown to anybody. The other apps are
+not measured yet.
+
 ## Before recording
 
 - Use published builds, not builds from a work branch. Write down the build of every app.
