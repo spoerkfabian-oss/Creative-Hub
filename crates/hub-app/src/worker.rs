@@ -494,8 +494,11 @@ pub fn measure(installer: Arc<dyn Installer>, computer: Arc<Computer>, reply: Re
             return;
         };
         // Another hub may be replacing Timesaver's files; that one goes on with the measuring.
-        if matches!(computer.lock_work_dir(), Ok(None)) {
-            return;
+        match computer.lock_work_dir() {
+            Ok(None) => return,
+            // Nobody installs now, so a pause can only be left over from a hub that was killed.
+            Ok(Some(_lock)) => measure::end_pause(&computer.dirs),
+            Err(_) => {}
         }
         if let Err(e) = installer.measure(&program, true) {
             let text = format!("Measuring in the background could not be started: {e}");

@@ -149,8 +149,8 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     `timesaver --collect`, which goes on without the hub; its files and rules are in Timesaver's
     `docs/MEASUREMENTS.md`. Only a Timesaver from `measure::SINCE` on is started that way: older ones
     open a window. Installing or removing Timesaver first runs `--collect-stop`, because Windows
-    cannot replace a running program; `HubApp::keep_measuring` starts it again once
-    the job is over. It starts with the hub's window, never with the hub beside the clock, which
+    cannot replace a running program. `measure::pause` keeps the apps, which start it by themselves,
+    from doing so meanwhile; `HubApp::keep_measuring` starts it again once the job is over. It starts with the hub's window, never with the hub beside the clock, which
     may start with the computer (owner). `measure::allow` writes `collect.off` into the folder of the
     results while the user does not want it; Timesaver's own window respects that. The
     hub's own window is measured with `trace-client` (`zone!`, `frame_mark!`), whose crash memory

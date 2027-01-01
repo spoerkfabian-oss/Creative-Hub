@@ -215,6 +215,11 @@ pub trait Installer: Send + Sync {
 /// How often it is looked whether Timesaver has ended, with a [`System::pause`] in between.
 const LOOKS: usize = 30;
 
+/// Keeps the apps from starting the measuring again while `app`, if it is Timesaver, is replaced.
+fn pause_measuring(computer: &Computer, app: &AppInfo) -> Option<measure::Paused> {
+    (app.id == AppId::Timesaver).then(|| measure::pause(&computer.dirs))
+}
+
 /// Lets a Timesaver that only measures end, before its files are replaced. Not reported as
 /// [`JobError::Running`]: the user sees no window to close.
 fn stop_measuring(
@@ -360,6 +365,7 @@ pub fn install(
         .filter(|_| app.verified)
         .ok_or_else(|| JobError::Other("There is no download for this system".to_owned()))?;
     check_address(app, asset)?;
+    let _paused = pause_measuring(computer, app);
     stop_measuring(system, computer, app, &before)?;
     check_closed(system, computer, app, &before)?;
     let (work, _lock) = computer.lock_work_dir()?.ok_or_else(|| {
@@ -400,6 +406,7 @@ pub fn remove(
     let (_, _lock) = computer.lock_work_dir()?.ok_or_else(|| {
         JobError::Other("Another Creative Hub is installing something; please wait".to_owned())
     })?;
+    let _paused = pause_measuring(computer, app);
     stop_measuring(system, computer, app, &before)?;
     check_closed(system, computer, app, &before)?;
     let code = {
@@ -603,6 +610,9 @@ mod tests {
         code: Option<i32>,
         cancel: bool,
         commands: Mutex<Vec<CommandLine>>,
+        /// A file, and whether it was there at each command.
+        watched: PathBuf,
+        seen: Mutex<Vec<bool>>,
     }
 
     impl System for Fake {
@@ -626,6 +636,7 @@ mod tests {
         fn run(&self, command: &CommandLine) -> std::io::Result<Option<i32>> {
             assert!(command.program.is_file(), "the setup was not downloaded");
             self.commands.lock().unwrap().push(command.clone());
+            self.seen.lock().unwrap().push(self.watched.exists());
             for (file, content) in &self.writes {
                 std::fs::create_dir_all(file.parent().unwrap())?;
                 std::fs::write(file, content)?;
@@ -789,7 +800,9 @@ mod tests {
 
     #[test]
     fn a_timesaver_that_only_measures_ends_before_its_files_are_replaced() {
-        let bench = Bench::new();
+        let mut bench = Bench::new();
+        bench.computer.dirs.state = Some(bench.tmp.path().to_owned());
+        let off = bench.tmp.path().join("TimesaverRecordings/collect.off");
         let timesaver = app(AppId::Timesaver).unwrap();
         let dir = bench.tmp.path().join("local").join("Timesaver");
         std::fs::create_dir_all(&dir).unwrap();
@@ -824,6 +837,7 @@ mod tests {
             file: b"setup".to_vec(),
             running: Mutex::new(vec![vec![process(&["--collect"])], Vec::new()]),
             code: Some(0),
+            watched: off.clone(),
             ..Fake::default()
         };
         let fake = ends();
@@ -831,6 +845,9 @@ mod tests {
         let commands = fake.commands.lock().unwrap();
         assert_eq!(commands[0], stop);
         assert!(commands[1].program.ends_with("uninstall.exe"));
+        // Meanwhile no app that opens can start it again; afterwards it may go on.
+        assert_eq!(*fake.seen.lock().unwrap(), [true, true]);
+        assert!(!off.exists());
 
         let mut release = release(b"setup");
         release.assets[0].name = "Timesaver-setup.exe".to_owned();
@@ -841,6 +858,8 @@ mod tests {
         // Before the download, and again after it.
         assert_eq!(commands[..2], [stop.clone(), stop]);
         assert!(commands[2].program.ends_with("Timesaver-setup.exe"));
+        assert_eq!(*fake.seen.lock().unwrap(), [true; 3]);
+        assert!(!off.exists());
     }
 
     #[test]

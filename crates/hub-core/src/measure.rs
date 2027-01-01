@@ -60,17 +60,61 @@ pub fn summary(dirs: &UserDirs) -> Option<PathBuf> {
 /// Notes whether the user wants to be measured: while the file `collect.off` is there, neither
 /// Timesaver's window nor `--collect` measures (from the build after 22 on).
 pub fn allow(dirs: &UserDirs, on: bool) -> std::io::Result<()> {
-    let Some(folder) = folder(dirs) else {
+    let Some(off) = off_file(dirs) else {
         return Ok(());
     };
-    let off = folder.join("collect.off");
     if !on {
-        std::fs::create_dir_all(folder)?;
-        return std::fs::write(off, "");
+        return write(&off, "");
     }
     match std::fs::remove_file(off) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// The file that forbids the measuring (`None` = the folder is unknown).
+fn off_file(dirs: &UserDirs) -> Option<PathBuf> {
+    Some(folder(dirs)?.join("collect.off"))
+}
+
+/// Writes `file` and its folder.
+fn write(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(file, text)
+}
+
+/// What is in the file while the hub forbids the measuring only for a moment.
+const FOR_A_MOMENT: &str = "Creative Hub is replacing Timesaver";
+
+/// Nothing starts the measuring until this is dropped. Needed while Timesaver's files are
+/// replaced: every measured app starts it by itself when it opens, and Windows cannot replace a
+/// running program.
+#[derive(Debug)]
+pub struct Paused(UserDirs);
+
+/// Forbids the measuring for a moment. A file that is there already stays as it is, also
+/// afterwards: then the user does not want it.
+pub fn pause(dirs: &UserDirs) -> Paused {
+    if let Some(off) = off_file(dirs).filter(|off| !off.exists()) {
+        // Without it an app that opens at the wrong moment can only make the update fail.
+        let _ = write(&off, FOR_A_MOMENT);
+    }
+    Paused(dirs.clone())
+}
+
+impl Drop for Paused {
+    fn drop(&mut self) {
+        end_pause(&self.0);
+    }
+}
+
+/// Allows the measuring again if only a [`pause`] forbade it, also one of a hub that was killed.
+pub fn end_pause(dirs: &UserDirs) {
+    let paused = |off: &PathBuf| std::fs::read_to_string(off).is_ok_and(|t| t == FOR_A_MOMENT);
+    if let Some(off) = off_file(dirs).filter(paused) {
+        let _ = std::fs::remove_file(off);
     }
 }
 
@@ -112,5 +156,36 @@ mod tests {
             dirs.state = Some(PathBuf::from("s"));
             assert_eq!(summary(&dirs), Some(PathBuf::from(file)));
         }
+    }
+
+    #[test]
+    fn a_pause_ends_by_itself_but_not_the_choice_of_the_user() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut dirs = UserDirs::none(Platform::Linux);
+        drop(pause(&dirs));
+        dirs.state = Some(tmp.path().to_owned());
+        let off = tmp.path().join("timesaver/recordings/collect.off");
+
+        let paused = pause(&dirs);
+        assert!(off.exists());
+        drop(paused);
+        assert!(!off.exists());
+
+        // Switched off before, or meanwhile.
+        allow(&dirs, false).unwrap();
+        drop(pause(&dirs));
+        assert!(off.exists());
+        allow(&dirs, true).unwrap();
+        let paused = pause(&dirs);
+        allow(&dirs, false).unwrap();
+        drop(paused);
+        assert!(off.exists());
+        allow(&dirs, true).unwrap();
+
+        // The hub was killed.
+        std::mem::forget(pause(&dirs));
+        assert!(off.exists());
+        end_pause(&dirs);
+        assert!(!off.exists());
     }
 }
