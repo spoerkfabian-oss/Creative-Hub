@@ -396,10 +396,9 @@ pub fn remove(
             "The app is not installed any more".to_owned(),
         ));
     };
-    let root = system_root();
     let uninstaller = uninstaller(dir);
     let command = match (kind, &uninstaller) {
-        (InstallKind::Setup, Some(file)) => Some(uninstall(app.setup_kind, file, dir, &root)),
+        (InstallKind::Setup, Some(file)) => Some(uninstall(app.setup_kind, file, dir)),
         (InstallKind::LinuxPackage(system), _) => remove_package(*system, app.linux_package),
         _ => None,
     }
@@ -490,7 +489,7 @@ fn install_in(
             .map_err(|e| JobError::Other(format!("Update failed: {e}")))?;
     } else {
         let command = match computer.env.platform {
-            Platform::Windows => Some(setup(app.setup_kind, &file, dir, &system_root())),
+            Platform::Windows => Some(setup(app.setup_kind, &file, dir)),
             Platform::Linux => {
                 let system = match kind {
                     Some(InstallKind::LinuxPackage(system)) => system,

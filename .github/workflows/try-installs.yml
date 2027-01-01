@@ -1,7 +1,7 @@
 name: Try installs
 
 # Installs, updates, takes back and removes every published app on a real Windows computer, with
-# the hub's own code. Nothing is published. By hand, or when the trial itself changes.
+# the hub's own code. Nothing is published. By hand, or when the trial or the installing changes.
 on:
   workflow_dispatch:
   push:
@@ -9,6 +9,9 @@ on:
     paths:
       - .github/workflows/try-installs.yml
       - crates/hub-app/examples/try_installs.rs
+      - crates/hub-app/src/job.rs
+      - crates/hub-app/src/system.rs
+      - crates/hub-core/src/command.rs
 
 permissions:
   contents: read

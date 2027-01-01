@@ -6,27 +6,9 @@ use std::path::{Path, PathBuf};
 use crate::catalog::{Platform, SetupKind};
 use crate::install::PackageSystem;
 
-/// Exit code of [`setup`] when the user declined the administrator prompt.
-const DECLINED: i32 = 1223;
-
-/// Runs a setup as administrator and passes on its exit code. The paths come in through the
-/// environment, so no character in them can be misread as part of the script. NSIS wants
-/// `/D=` last and without quotes, which is how PowerShell passes it on.
-const ELEVATED: &str = "\
-$ErrorActionPreference = 'Stop'; \
-$list = @('/S'); \
-if ($env:HUB_DIR) { $list += '/D=' + $env:HUB_DIR }; \
-try { $p = Start-Process -FilePath $env:HUB_SETUP -ArgumentList $list -Verb RunAs -Wait -PassThru } \
-catch { exit 1223 }; \
-exit $p.ExitCode";
-
-/// Runs an uninstaller as administrator and passes on its exit code.
-const ELEVATED_REMOVAL: &str = "\
-$ErrorActionPreference = 'Stop'; \
-$list = @('/S', ('_?=' + $env:HUB_DIR)); \
-try { $p = Start-Process -FilePath $env:HUB_SETUP -ArgumentList $list -Verb RunAs -Wait -PassThru } \
-catch { exit 1223 }; \
-exit $p.ExitCode";
+/// Exit code of a command as administrator that did not start, mostly because the user declined
+/// the prompt.
+const DECLINED: i32 = -1;
 
 /// The name Windows knows the hub by: the `identifier` of its setup, which the Start menu entry
 /// carries. Without that entry (a portable copy) Windows shows no messages of the hub.
@@ -54,30 +36,47 @@ pub struct CommandLine {
     pub raw_arg: Option<OsString>,
     /// Additional environment variables.
     pub env: Vec<(&'static str, OsString)>,
+    /// Windows asks the user for the administrator first. `env` is not passed on then.
+    pub administrator: bool,
+}
+
+impl CommandLine {
+    /// All arguments for a program that quotes each one with a space in it: the last one must
+    /// arrive without quotes, so it is taken apart and only joined again on the way. `None` if
+    /// that would change it.
+    pub fn words(&self) -> Option<Vec<OsString>> {
+        let mut words = self.args.clone();
+        if let Some(last) = &self.raw_arg {
+            let last = last.to_str()?;
+            for word in last.split(' ') {
+                if word.is_empty() || word.contains(['"', '\t']) {
+                    return None;
+                }
+                words.push(word.into());
+            }
+        }
+        Some(words)
+    }
 }
 
 /// Runs the Windows setup `file` without questions. `dir` is the present install folder;
 /// without it the setup chooses its usual one.
-pub fn setup(kind: SetupKind, file: &Path, dir: Option<&Path>, system_root: &Path) -> CommandLine {
-    match kind {
-        SetupKind::PerUser => CommandLine {
-            program: file.to_path_buf(),
-            args: vec!["/P".into()],
-            raw_arg: dir.map(|d| {
-                let mut arg = OsString::from("/D=");
-                arg.push(d);
-                arg
-            }),
-            env: Vec::new(),
-        },
-        SetupKind::Administrator => powershell(
-            system_root,
-            ELEVATED,
-            vec![
-                ("HUB_SETUP", file.into()),
-                ("HUB_DIR", dir.map(OsString::from).unwrap_or_default()),
-            ],
-        ),
+pub fn setup(kind: SetupKind, file: &Path, dir: Option<&Path>) -> CommandLine {
+    let (silent, administrator) = match kind {
+        SetupKind::PerUser => ("/P", false),
+        SetupKind::Administrator => ("/S", true),
+    };
+    CommandLine {
+        program: file.to_path_buf(),
+        args: vec![silent.into()],
+        // NSIS wants it last and without quotes.
+        raw_arg: dir.map(|d| {
+            let mut arg = OsString::from("/D=");
+            arg.push(d);
+            arg
+        }),
+        env: Vec::new(),
+        administrator,
     }
 }
 
@@ -94,6 +93,7 @@ fn powershell(system_root: &Path, script: &str, env: Vec<(&'static str, OsString
             .to_vec(),
         raw_arg: None,
         env,
+        administrator: false,
     }
 }
 
@@ -128,6 +128,7 @@ pub fn desktop_message(
             .to_vec(),
             raw_arg: None,
             env: Vec::new(),
+            administrator: false,
         },
     }
 }
@@ -156,6 +157,7 @@ pub fn windows_autostart(program: Option<(&Path, &str)>, system_root: &Path) -> 
         args,
         raw_arg: None,
         env: Vec::new(),
+        administrator: false,
     }
 }
 
@@ -185,23 +187,15 @@ pub fn linux_autostart(program: &Path, arg: &str) -> Option<String> {
 
 /// Runs the Windows uninstaller `file` of the app in `dir` without questions. `_?=` makes it
 /// work in place, so that its end is the end of the removal; it then cannot delete itself.
-pub fn uninstall(kind: SetupKind, file: &Path, dir: &Path, system_root: &Path) -> CommandLine {
-    match kind {
-        SetupKind::PerUser => {
-            let mut arg = OsString::from("_?=");
-            arg.push(dir);
-            CommandLine {
-                program: file.to_path_buf(),
-                args: vec!["/S".into()],
-                raw_arg: Some(arg),
-                env: Vec::new(),
-            }
-        }
-        SetupKind::Administrator => powershell(
-            system_root,
-            ELEVATED_REMOVAL,
-            vec![("HUB_SETUP", file.into()), ("HUB_DIR", dir.into())],
-        ),
+pub fn uninstall(kind: SetupKind, file: &Path, dir: &Path) -> CommandLine {
+    let mut arg = OsString::from("_?=");
+    arg.push(dir);
+    CommandLine {
+        program: file.to_path_buf(),
+        args: vec!["/S".into()],
+        raw_arg: Some(arg),
+        env: Vec::new(),
+        administrator: kind == SetupKind::Administrator,
     }
 }
 
@@ -232,6 +226,7 @@ pub fn remove_package(system: PackageSystem, name: &str) -> Option<CommandLine> 
         args,
         raw_arg: None,
         env: Vec::new(),
+        administrator: false,
     })
 }
 
@@ -260,6 +255,7 @@ pub fn linux_package(system: PackageSystem, file: &Path) -> Option<CommandLine> 
         args,
         raw_arg: None,
         env: Vec::new(),
+        administrator: false,
     })
 }
 
@@ -284,32 +280,27 @@ mod tests {
     #[test]
     fn per_user_setup() {
         let file = Path::new("work/Musiton-setup.exe");
-        let run = setup(SetupKind::PerUser, file, None, Path::new("C:/Windows"));
+        let run = setup(SetupKind::PerUser, file, None);
         assert_eq!(run.program, file);
         assert_eq!(run.args, ["/P"]);
         assert_eq!(run.raw_arg, None);
         let dir = Path::new("C:/Users/Jörg Test/Musiton");
-        let run = setup(SetupKind::PerUser, file, Some(dir), Path::new("C:/Windows"));
+        let run = setup(SetupKind::PerUser, file, Some(dir));
         // Not quoted, although the path holds a space.
         assert_eq!(run.raw_arg, Some("/D=C:/Users/Jörg Test/Musiton".into()));
     }
 
     #[test]
-    fn administrator_setup_gets_its_paths_from_the_environment() {
+    fn administrator_setup_runs_without_a_script() {
         let file = Path::new("C:/it's/Ungine.exe");
         let dir = Path::new("C:/Program Files/Ungine");
-        let run = setup(SetupKind::Administrator, file, Some(dir), Path::new("W"));
-        assert!(run.program.starts_with("W") && run.program.ends_with("powershell.exe"));
-        assert!(run
-            .args
-            .iter()
-            .all(|a| !a.to_string_lossy().contains("it's")));
-        // A double quote would need quoting of its own.
-        assert!(!ELEVATED.contains('"'));
-        assert_eq!(
-            run.env,
-            [("HUB_SETUP", file.into()), ("HUB_DIR", dir.into())]
-        );
+        let run = setup(SetupKind::Administrator, file, Some(dir));
+        assert!(run.administrator);
+        assert_eq!(run.program, file);
+        let words = run.words().unwrap();
+        assert_eq!(words, ["/S", "/D=C:/Program", "Files/Ungine"]);
+        let odd = setup(SetupKind::Administrator, file, Some(Path::new("C:/a  b")));
+        assert_eq!(odd.words(), None, "two spaces would not arrive");
     }
 
     #[test]
@@ -331,20 +322,15 @@ mod tests {
     fn removal() {
         let dir = Path::new("C:/Users/Jörg Test/Musiton");
         let file = dir.join("uninstall.exe");
-        let run = uninstall(SetupKind::PerUser, &file, dir, Path::new("W"));
+        let run = uninstall(SetupKind::PerUser, &file, dir);
         assert_eq!(
             (run.program.as_path(), &run.args[..]),
             (&*file, &["/S".into()][..])
         );
         // Not quoted, although the path holds a space.
         assert_eq!(run.raw_arg, Some("_?=C:/Users/Jörg Test/Musiton".into()));
-        let run = uninstall(SetupKind::Administrator, &file, dir, Path::new("W"));
-        assert!(run.program.starts_with("W"));
-        assert_eq!(
-            run.env,
-            [("HUB_SETUP", file.into()), ("HUB_DIR", dir.into())]
-        );
-        assert!(!ELEVATED_REMOVAL.contains('"'));
+        assert!(!run.administrator);
+        assert!(uninstall(SetupKind::Administrator, &file, dir).administrator);
 
         let deb = remove_package(PackageSystem::Deb, "musiton").unwrap();
         assert_eq!(deb.program, Path::new("/usr/bin/pkexec"));
@@ -392,7 +378,9 @@ mod tests {
     fn exit_codes() {
         assert_eq!(problem(true, Some(0)), None);
         assert!(problem(true, Some(126)).unwrap().contains("password"));
-        assert!(problem(false, Some(1223)).unwrap().contains("not allowed"));
+        assert!(problem(false, Some(DECLINED))
+            .unwrap()
+            .contains("not allowed"));
         assert!(problem(true, Some(100)).unwrap().contains("100"));
         assert!(problem(false, Some(126)).unwrap().contains("126"));
         assert!(problem(true, None).is_some());

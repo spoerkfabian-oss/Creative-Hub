@@ -39,6 +39,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # The symbol needs Windows' messages, but no window; eframe uses the same version.
 [target.'cfg(windows)'.dependencies]
 winit = { version = "0.30", default-features = false }
+# Runs a setup as administrator.
+runas = "1.2"
 
 [build-dependencies]
 winresource = "0.1"

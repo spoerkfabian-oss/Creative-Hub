@@ -108,6 +108,10 @@ impl System for RealSystem {
     }
 
     fn run(&self, command: &CommandLine) -> std::io::Result<Option<i32>> {
+        #[cfg(windows)]
+        if command.administrator {
+            return run_as_administrator(command);
+        }
         let mut run = Command::new(&command.program);
         run.args(&command.args)
             .envs(command.env.iter().map(|(k, v)| (k, v)))
@@ -130,6 +134,18 @@ impl System for RealSystem {
     fn pause(&self) {
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Runs `command` after Windows asked the user for the administrator. Not through a hidden
+/// PowerShell: virus scanners take that for an attack.
+#[cfg(windows)]
+fn run_as_administrator(command: &CommandLine) -> std::io::Result<Option<i32>> {
+    let odd = || std::io::Error::other("the folder has an odd name");
+    let words = command.words().ok_or_else(odd)?;
+    let status = runas::Command::new(&command.program)
+        .args(&words)
+        .status()?;
+    Ok(status.code())
 }
 
 /// Most bytes of an app's output that are kept while it runs.
@@ -352,6 +368,7 @@ mod tests {
             args: vec!["-c".into(), "exit $HUB_CODE".into()],
             raw_arg: None,
             env: vec![("HUB_CODE", "126".into())],
+            administrator: false,
         };
         assert_eq!(RealSystem::default().run(&command).unwrap(), Some(126));
     }
