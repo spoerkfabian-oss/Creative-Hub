@@ -805,6 +805,43 @@ fn choose_ui(ui: &mut egui::Ui, id: AppId, chosen: &[AppId], actions: &mut Vec<A
     }
 }
 
+/// The line with the builds, the state and the size of the download.
+fn facts_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env) {
+    let status = card.status();
+    let mut facts: Vec<egui::RichText> = match (status, card.build()) {
+        // Both numbers would be the same.
+        (Some(Status::UpToDate), Some(build)) => vec![tr(&format!("Build {build}")).into()],
+        _ => vec![
+            tr(&installed_text(card.installed.as_ref())).into(),
+            tr(&latest_text(card.latest.as_ref())).into(),
+        ],
+    };
+    facts.extend(status.map(|status| tr(status_text(status)).into()));
+    if let Some(size) = card.download_size(env) {
+        facts.push(egui::RichText::new(tr(&size)).weak());
+    }
+    // A folder chosen by hand is only updated with a click.
+    if card.auto && card.can_go_back() {
+        facts.push(egui::RichText::new(tr("Updates by itself")).weak());
+    }
+    ui.horizontal_wrapped(|ui| {
+        // What a separator takes, with the space on both sides of it.
+        let between = 6.0 + 2.0 * ui.spacing().item_spacing.x;
+        for (i, fact) in facts.into_iter().enumerate() {
+            let extend = Some(egui::TextWrapMode::Extend);
+            let text = egui::WidgetText::from(fact);
+            let text = text.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body);
+            // A fact goes to the next line as a whole, without a separator at the end of this one.
+            if i > 0 && between + text.size().x > ui.available_size_before_wrap().x {
+                ui.end_row();
+            } else if i > 0 {
+                ui.separator();
+            }
+            ui.label(text);
+        }
+    });
+}
+
 /// One app's card: its icon, and beside it everything else.
 fn card_ui(
     ui: &mut egui::Ui,
@@ -862,30 +899,7 @@ fn card_text_ui(
         }
     });
     ui.weak(tr(card.info.description));
-    ui.horizontal_wrapped(|ui| {
-        let status = card.status();
-        // Both numbers would be the same.
-        if let (Some(Status::UpToDate), Some(build)) = (status, card.build()) {
-            ui.label(tr(&format!("Build {build}")));
-        } else {
-            ui.label(tr(&installed_text(card.installed.as_ref())));
-            ui.separator();
-            ui.label(tr(&latest_text(card.latest.as_ref())));
-        }
-        if let Some(status) = status {
-            ui.separator();
-            ui.label(tr(status_text(status)));
-        }
-        if let Some(size) = card.download_size(env) {
-            ui.separator();
-            ui.weak(tr(&size));
-        }
-        // A folder chosen by hand is only updated with a click.
-        if card.auto && card.can_go_back() {
-            ui.separator();
-            ui.weak(tr("Updates by itself"));
-        }
-    });
+    facts_ui(ui, card, env);
     if remove {
         ui.label(tr(&format!(
             "Remove {} from this computer? Your own files stay.",
@@ -924,7 +938,7 @@ fn card_text_ui(
         });
     }
     if let (Some(program), true) = (&card.closing, free) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr(&format!(
                 "Goes on as soon as you close {program}; keep Creative Hub open"
             )));
@@ -996,7 +1010,7 @@ fn older_ui(ui: &mut egui::Ui, card: &AppCard, env: &Env, busy: bool, actions: &
         let Some(build) = release.version.build else {
             continue;
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let button = egui::Button::new(tr(&format!("Install build {build}")));
             if ui.add_enabled(!busy, button).clicked() {
                 actions.push(Action::InstallOlder(id, build));
@@ -1530,6 +1544,23 @@ pub(crate) mod tests {
             );
             let harness = run(vec![card], None);
             assert_eq!(harness.query_by_label("Download: 43 MB").is_some(), shown);
+        }
+    }
+
+    #[test]
+    fn a_fact_that_does_not_fit_goes_to_the_next_line_as_a_whole() {
+        let env = env();
+        for width in (260..700).step_by(20) {
+            let card = card(Some(portable(Some(41))), Some(Ok(release(Some(42), None))));
+            let env = env.clone();
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(width as f32, 300.0))
+                .build_ui(move |ui| facts_ui(ui, &card, &env));
+            harness.run_steps(2);
+            let first = harness.get_by_label("Installed: build 41").rect();
+            let size = harness.get_by_label("Download: 43 MB").rect();
+            assert_eq!(first.height(), size.height(), "{width}");
+            assert!(size.right() <= width as f32, "{width}");
         }
     }
 

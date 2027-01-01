@@ -96,7 +96,17 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] A card that is up to date shows its build once; lines between the groups of settings
 - [x] "Search apps" above the cards (Ctrl+F)
 - [x] Plan for a video and pictures (`docs/SHOWCASE.md`); nothing is published before the Windows tests
+- [x] The button names the build, the card the size of the download; cards in columns in a wide window
+- [x] Administrator setups on Windows without a hidden PowerShell
 - [ ] Tried on Windows
+
+## Phase 10 – After the code audit (2027-01-02)
+- [ ] A download stops when more arrives than announced
+- [ ] A backup's size is checked before anything is restored
+- [ ] Workflows use actions by commit id
+- [ ] `main` protected on GitHub (owner, with instructions)
+- [ ] `app.rs` split into smaller files
+- [ ] Plan for own signatures
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
 - [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts

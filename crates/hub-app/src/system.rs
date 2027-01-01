@@ -140,7 +140,12 @@ impl System for RealSystem {
 /// PowerShell: virus scanners take that for an attack.
 #[cfg(windows)]
 fn run_as_administrator(command: &CommandLine) -> std::io::Result<Option<i32>> {
-    let odd = || std::io::Error::other("the folder has an odd name");
+    let odd = || {
+        std::io::Error::other(
+            "the folder's name has several spaces in a row; \
+             please use the app's own setup or Windows' settings",
+        )
+    };
     let words = command.words().ok_or_else(odd)?;
     let status = runas::Command::new(&command.program)
         .args(&words)

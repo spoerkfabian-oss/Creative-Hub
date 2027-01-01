@@ -121,6 +121,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("{}, {} not (see the cards)", "{}, {} nicht (siehe Karten)"),
     ("Starting with the computer could not be changed: {}", "Der Start mit dem Computer ließ sich nicht ändern: {}"),
     ("this hub was built by hand", "dieser Hub wurde von Hand gebaut"),
+    ("the folder's name has several spaces in a row; please use the app's own setup or Windows' settings", "der Name des Ordners hat mehrere Leerzeichen hintereinander; bitte nimm das Setup der App oder die Windows-Einstellungen"),
     ("the hub's folder has an odd name", "der Ordner des Hubs hat einen ungewöhnlichen Namen"),
     ("Windows refused it", "Windows hat es abgelehnt"),
     ("your home folder is unknown", "dein persönlicher Ordner ist unbekannt"),

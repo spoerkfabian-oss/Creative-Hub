@@ -7,14 +7,19 @@ synthesizers and the tools around them. Written in Rust, for Windows 10/11 and L
 
 ![The apps in Creative Hub, one of them with an update](docs/images/apps.png)
 
+*Installed apps come first; a card says what is new in an update.*
+
 ## Download
 
 From the [newest release](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest):
 
-- **Windows:** `CreativeHub-setup.exe`, or `CreativeHub-portable.zip` to unpack anywhere
-- **Ubuntu, Zorin, Mint, Debian:** `CreativeHub-linux-amd64.deb`
-- **Fedora:** `CreativeHub-linux-x86_64.rpm`
-- **Other Linux:** `CreativeHub-linux-x86_64.tar.gz`; this copy does not update itself
+| System | File |
+|---|---|
+| Windows 10/11 | [`CreativeHub-setup.exe`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-setup.exe) |
+| Windows, without installing | [`CreativeHub-portable.zip`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-portable.zip) |
+| Ubuntu, Zorin, Mint, Debian | [`CreativeHub-linux-amd64.deb`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-linux-amd64.deb) |
+| Fedora | [`CreativeHub-linux-x86_64.rpm`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-linux-x86_64.rpm) |
+| Other Linux (does not update itself) | [`CreativeHub-linux-x86_64.tar.gz`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-linux-x86_64.tar.gz) |
 
 > The Windows files are not signed, so Windows may warn you: "More info", then "Run anyway". Only do this with files
 > from this repository's Releases page. GitHub Actions builds them from the source code here; compare the SHA-256 on
@@ -28,6 +33,10 @@ From the [newest release](https://github.com/spoerkfabian-oss/Creative-Hub/relea
 - **Backups:** the settings and projects of all apps in one file, also for moving to another computer.
 - **An overview:** whether the apps are up to date, when you backed up last and how much space everything takes.
 
+![Two columns of apps in a wide window](docs/images/wide.png)
+
+*In a wide window the cards stand side by side.*
+
 | ![Projects](docs/images/projects.png) | ![Overview](docs/images/overview.png) |
 |---|---|
 | Projects of all apps | Is everything fine? |
@@ -40,7 +49,7 @@ The pictures show made-up data (`--demo`).
 
 1. Open Creative Hub and click "Download & install" on the app you want.
 2. Click "Start".
-3. When a card says "Update available", click "Update".
+3. When a card says "Update available", click the blue "Update to build …".
 
 Everything else is in the [guide](docs/GUIDE.md) and, as a small book, in the program itself ("Guide" at the top).
 German is under "Settings" > "General".

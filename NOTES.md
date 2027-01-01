@@ -13,6 +13,9 @@
 - 2027-01-01: All READMEs of the suite get the same layout, with pictures and a German version (`README.de.md`, an exception to "documentation in English"). The layout is in the Knowledge repository, `Creative-Hub-Handover.md`. Each app's session changes its own; Vaultiton waits until the owner opens a session for it.
 - 2027-01-01: Picked for the hub: overview, project as `.zip` (only the project's folder), tidier cards and settings. Not picked: last projects on the main page. Later that day: a search field for the apps. A draft of a web page for the suite stays outside this repository until the owner wants it public.
 
+- 2027-01-01: From the hub's own proposals: the button names the build, the download size before a download, cards in columns in a wide window (from about 1000 points), README with captions and a download table.
+- 2027-01-02: After a code audit of all repositories (Knowledge repository, `Code-Audit.md`): fixes before new functions, no new projects for now; limits for downloads and for restoring backups; `app.rs` is split after that; workflows use other people's actions only by commit id; `main` gets protected by the owner; own signatures need a plan first.
+
 ## Contracts with the app projects
 - Each app writes `build.txt` (only the build number and a newline) next to its program, in every kind of install. Agreed with the Ambiton, Musiton and Knowlify sessions. Soundify ships it (setup and `.tar.gz`; its `.deb` has the build in the version); the other apps add it themselves (owner decision 2026-12-23).
 - Releases are tagged `build-<n>`; Ungine also publishes `v<version>` releases. SHA-256 comes from GitHub's asset `digest`, or from a `SHA256SUMS`/`SHA256SUMS.txt` file.
@@ -43,7 +46,7 @@
 - Desktop messages go through `notify-send` (Linux) and a toast by PowerShell (Windows, untested; only with the setup's Start menu entry, so a portable copy only flashes in the task bar). They need the hub to be open; it does not run in the background.
 - egui's clock stands still while the window is minimized, so the hourly check has its own.
 - Only setup and package installs can be removed. Uninstallers run with `/S _?=<folder>`, so the hub can wait for them; they then cannot delete themselves, which the hub does. In `Program Files` (Ungine) `Uninstall.exe` stays behind, harmless.
-- Setups run without questions: cargo-packager with `/P`, Ungine with `/S` and the administrator prompt (crate `runas`, since 2027-01-01; before through PowerShell). `/D=` names the present folder on updates.
+- Setups run without questions: cargo-packager with `/P`, Ungine with `/S` and the administrator prompt (crate `runas`, since 2027-01-01; before through PowerShell). The crate cannot pass on a folder name with several spaces in a row; the hub then points to the app's own setup. `/D=` names the present folder on updates.
 - No checksum (neither GitHub's digest nor a checksum list) = no installation.
 - The Windows setups end every running program of the app's name, in any folder. So the hub refuses a setup while such a program runs anywhere, even for a fresh install. The same holds for helper programs such as `trace-app.exe` (`helpers_windows` in the catalog): their files are locked while they run. `ffmpeg.exe` and `musiton-mcp.exe` do not count: other programs and Claude's plugin run copies of their own.
 - Linux `.tar.gz` files are not installed by the hub: they have no installer and no package manager to update or remove them. Use the `.deb` or `.rpm`.
