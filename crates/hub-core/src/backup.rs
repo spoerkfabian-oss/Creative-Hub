@@ -40,6 +40,12 @@ pub enum BackupError {
     /// There is nothing to back up.
     #[error("there is nothing to back up yet")]
     Nothing,
+    /// The project is not where it was, or is too much for one zip file.
+    #[error("the project is gone, or it is your whole home folder")]
+    NoProject,
+    /// The zip file of a project would lie in the project.
+    #[error("please choose a folder outside the project")]
+    Inside,
     /// The file is no backup, or damaged.
     #[error("the backup is damaged or was not made by Creative Hub")]
     Damaged,
@@ -456,12 +462,22 @@ pub fn create(
     remove_unfinished(dir)?;
     let part = file.with_extension("part");
     let written = write_zip(&part, &sources, &mut left_out, watch, |left_out| {
-        list_text(&entries, app, hub, now, plan, left_out)
+        Some(list_text(&entries, app, hub, now, plan, left_out))
     });
-    let done = written.and_then(|()| Ok(fs::rename(&part, &file)?));
+    finish(written, &part, file, left_out)
+}
+
+/// Gives the written zip file `part` its name `file`, or deletes it if writing failed.
+fn finish(
+    written: Result<(), BackupError>,
+    part: &Path,
+    file: PathBuf,
+    left_out: Vec<String>,
+) -> Result<Made, BackupError> {
+    let done = written.and_then(|()| Ok(fs::rename(part, &file)?));
     if let Err(e) = done {
         // Nobody takes half a backup for a whole one.
-        let _ = fs::remove_file(&part);
+        let _ = fs::remove_file(part);
         return Err(e);
     }
     let size = fs::metadata(&file)?.len();
@@ -470,6 +486,61 @@ pub fn create(
         size,
         left_out,
     })
+}
+
+/// Writes only `project` into a new zip file in the folder `dir`, to keep or to give away. It
+/// holds what a backup holds of the project, in one folder with the project's name. `home`: the
+/// user's home folder; `now`: seconds since 1970.
+pub fn pack(
+    project: &Project,
+    home: Option<&Path>,
+    dir: &Path,
+    now: u64,
+    watch: Watch<'_>,
+) -> Result<Made, BackupError> {
+    let mut plan = Plan {
+        home: home.map(Path::to_path_buf),
+        ..Plan::default()
+    };
+    if let Some(item) = project_item(project.clone()) {
+        add_project(&mut plan, item);
+    }
+    let item = plan.items.first().ok_or(BackupError::NoProject)?;
+    // The same folder may be written in several ways.
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let (root, target) = (real(&item.root), real(dir));
+    let inside = match item.only.as_slice() {
+        [] => target.starts_with(&root),
+        only => only.iter().any(|name| target.starts_with(root.join(name))),
+    };
+    if inside {
+        return Err(BackupError::Inside);
+    }
+    fs::create_dir_all(dir)?;
+    let name = plain_name(&project.name());
+    let name = if name.is_empty() { "Project" } else { &name };
+    let (mut sources, mut left_out) = (Vec::new(), Vec::new());
+    collect(item, dir, name, &mut sources, &mut left_out);
+    let file = dir.join(format!("{name} {}.zip", stamp(now)));
+    let part = dir.join(format!("{name} {}.part", stamp(now)));
+    if file.exists() || part.exists() {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
+    }
+    let written = write_zip(&part, &sources, &mut left_out, watch, |_| None);
+    finish(written, &part, file, left_out)
+}
+
+/// `name` with only such characters as every system allows in a file name.
+fn plain_name(name: &str) -> String {
+    let plain = |c: char| {
+        if c.is_alphanumeric() || " -_".contains(c) {
+            c
+        } else {
+            '_'
+        }
+    };
+    let name: String = name.chars().map(plain).collect();
+    name.trim().to_owned()
 }
 
 /// Deletes what backups left in `dir` that were stopped with the hub.
@@ -489,17 +560,7 @@ fn zip_folder(item: &Item, names: &mut HashSet<String>) -> String {
     let app = item.app.map_or("folders", AppId::key);
     let base = match item.kind {
         Kind::Settings(key) => format!("settings/{app}/{key}"),
-        Kind::Project => {
-            let plain = |c: char| {
-                if c.is_alphanumeric() || " -_".contains(c) {
-                    c
-                } else {
-                    '_'
-                }
-            };
-            let name: String = item.name.chars().map(plain).collect();
-            format!("projects/{app}/{}", name.trim())
-        }
+        Kind::Project => format!("projects/{app}/{}", plain_name(&item.name)),
     };
     let mut folder = base.clone();
     let mut n = 2;
@@ -609,13 +670,14 @@ fn list_text(
     format!("{list:#}\n")
 }
 
-/// Writes the zip file `part` with `sources` and the list that `list` makes, and reads it back.
+/// Writes the zip file `part` with `sources` and the list that `list` makes, if any, and reads it
+/// back.
 fn write_zip(
     part: &Path,
     sources: &[Source],
     left_out: &mut Vec<String>,
     watch: Watch<'_>,
-    list: impl FnOnce(&[String]) -> String,
+    list: impl FnOnce(&[String]) -> Option<String>,
 ) -> Result<(), BackupError> {
     // Everything is written and then read again.
     let all: u64 = sources.iter().filter_map(|s| s.size).sum();
@@ -630,7 +692,7 @@ fn write_zip(
     };
     let mut zip = ZipWriter::new(BufWriter::new(private_file(part)?));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let mut count = 1;
+    let mut count = 0;
     for source in sources {
         step(0)?;
         let Some(size) = source.size else {
@@ -660,8 +722,11 @@ fn write_zip(
             left_out.push(source.path.display().to_string());
         }
     }
-    zip.start_file(LIST, options).map_err(zip_error)?;
-    zip.write_all(list(left_out).as_bytes())?;
+    if let Some(list) = list(left_out) {
+        zip.start_file(LIST, options).map_err(zip_error)?;
+        zip.write_all(list.as_bytes())?;
+        count += 1;
+    }
     let file = zip.finish().map_err(zip_error)?;
     let file = file.into_inner().map_err(|e| e.into_error())?;
     file.sync_all()?;
@@ -1342,6 +1407,55 @@ mod tests {
         assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
         let nothing = create(&Plan::default(), &target, None, None, NOW, &all);
         assert!(matches!(nothing, Err(BackupError::Nothing)));
+    }
+
+    #[test]
+    fn a_project_is_packed_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = home(tmp.path());
+        let home = dirs.home.as_deref().unwrap();
+        let documents = home.join("Documents");
+        let target = tmp.path().join("usb");
+        let project = |app, path: PathBuf| Project { app, path };
+        let pack = |project: &Project, dir: &Path| pack(project, Some(home), dir, NOW, &all);
+
+        let song = project(AppId::Musiton, documents.join("song.musiton"));
+        // A song may be packed beside itself; what else lies there does not go in.
+        for dir in [&documents, &target] {
+            let made = pack(&song, dir).unwrap();
+            assert_eq!(made.file, dir.join("song 2026-12-27-153012.zip"));
+            assert!(made.left_out.is_empty());
+            let all = ["song/audio/", "song/audio/take.wav", "song/song.musiton"];
+            assert_eq!(inside(&made.file), all);
+        }
+        assert!(pack(&song, &target).is_err(), "nothing is overwritten");
+        let audio = pack(&song, &documents.join("audio"));
+        assert!(matches!(audio, Err(BackupError::Inside)));
+
+        let game = documents.join("Ungine Projects/Game");
+        let ungine = project(AppId::Ungine, game.join("Game.ungineproj"));
+        let made = pack(&ungine, &target).unwrap();
+        assert_eq!(
+            inside(&made.file),
+            [
+                "Game/Content/",
+                "Game/Content/level.scene",
+                "Game/Game.ungineproj",
+                "Game/Saved/",
+                "Game/Saved/layout",
+            ]
+        );
+        for dir in [game.clone(), game.join("Content")] {
+            assert!(matches!(pack(&ungine, &dir), Err(BackupError::Inside)));
+        }
+        for path in [home.to_path_buf(), home.join("gone")] {
+            let result = pack(&project(AppId::Knowlify, path), &target);
+            assert!(matches!(result, Err(BackupError::NoProject)));
+        }
+        let notes = project(AppId::Knowlify, home.join("Notes"));
+        let stopped = super::pack(&notes, Some(home), &target, NOW, &|done, _| done == 0);
+        assert!(matches!(stopped, Err(BackupError::Cancelled)));
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 2, "nothing half");
     }
 
     #[test]

@@ -97,6 +97,8 @@ pub enum Action {
     GoBack,
     /// Open this project in its app.
     OpenProject(Project),
+    /// Pack this project into a zip file.
+    PackProject(Project),
     /// Open everything in the collection with this name.
     OpenCollection(String),
     /// Make an empty collection with this name.
@@ -280,9 +282,17 @@ impl AppCard {
         )
     }
 
+    /// The installed build, if it is known.
+    fn build(&self) -> Option<u64> {
+        match self.installed {
+            Some(Installed::Installed { build, .. }) => build,
+            _ => None,
+        }
+    }
+
     /// The comparison of installed and newest build, once both are known (`None` while
     /// checking, when not installed, or when the newest release has no build number).
-    fn status(&self) -> Option<Status> {
+    pub(crate) fn status(&self) -> Option<Status> {
         let installed = self.installed.as_ref()?;
         let build = self.release()?.version.build?;
         match compare(installed, Some(build)) {
@@ -772,10 +782,16 @@ fn card_text_ui(
     });
     ui.weak(tr(card.info.description));
     ui.horizontal(|ui| {
-        ui.label(tr(&installed_text(card.installed.as_ref())));
-        ui.separator();
-        ui.label(tr(&latest_text(card.latest.as_ref())));
-        if let Some(status) = card.status() {
+        let status = card.status();
+        // Both numbers would be the same.
+        if let (Some(Status::UpToDate), Some(build)) = (status, card.build()) {
+            ui.label(tr(&format!("Build {build}")));
+        } else {
+            ui.label(tr(&installed_text(card.installed.as_ref())));
+            ui.separator();
+            ui.label(tr(&latest_text(card.latest.as_ref())));
+        }
+        if let Some(status) = status {
             ui.separator();
             ui.label(tr(status_text(status)));
         }
@@ -1645,7 +1661,7 @@ pub(crate) mod tests {
             ),
         ];
         let harness = run(cards, None);
-        harness.get_by_label("Installed: build 42");
+        harness.get_by_label("Build 42");
         assert!(harness.query_by_label("Update all").is_none());
         assert!(harness.query_by_label("Update").is_none());
     }

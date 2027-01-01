@@ -5,11 +5,12 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc::Sender, Arc, Mutex, PoisonError};
 
-use hub_core::backup::{contents, restore, BackupError, Contents, Kind, Part};
+use hub_core::backup::{self, contents, restore, BackupError, Contents, Kind, Part};
 use hub_core::catalog::{app as app_info, AppId, AppInfo, HUB};
 use hub_core::install::Installed;
 use hub_core::measure;
 use hub_core::prefs::Prefs;
+use hub_core::projects::Project;
 use hub_core::release::Release;
 use hub_core::report::{overview, report, Facts};
 use hub_core::settings::Settings;
@@ -51,7 +52,9 @@ pub enum Msg {
     Parts(PathBuf, Result<Contents, String>),
     /// The projects of all apps.
     Projects(Projects),
-    /// Backing up or bringing back ended; what the window says about it.
+    /// The user chose this folder for the zip file of the project.
+    PackInto(Project, PathBuf),
+    /// Backing up, packing or bringing back ended; what the window says about it.
     BackupDone(String),
     /// The hub was updated and starts again: this window has to close.
     HubUpdated,
@@ -68,6 +71,8 @@ pub enum Wanted {
     Backups,
     /// A folder that is backed up too.
     Extra,
+    /// Where the zip file of a project goes.
+    Package,
 }
 
 /// Asks the user for a folder (`None` = cancelled).
@@ -272,6 +277,46 @@ pub fn back_up(computer: Arc<Computer>, progress: Arc<Progress>, reply: Reply) {
             Err(e) => format!("Nothing was backed up: {e}"),
         };
         reply.send(Msg::Backups(Backups::look(&computer)));
+        reply.send(Msg::BackupDone(text));
+    });
+}
+
+/// Lets the user choose the folder for the zip file of `project`.
+pub fn choose_package_folder(pick: FolderPicker, project: Project, reply: Reply) {
+    std::thread::spawn(move || {
+        if let Some(folder) = pick(Wanted::Package) {
+            reply.send(Msg::PackInto(project, folder));
+        }
+    });
+}
+
+/// Writes `project` into a zip file in `folder`.
+pub fn pack_project(
+    computer: Arc<Computer>,
+    project: Project,
+    folder: PathBuf,
+    progress: Arc<Progress>,
+    reply: Reply,
+) {
+    std::thread::spawn(move || {
+        let watch = |done, all| {
+            progress.set(done, all);
+            progress.check().is_ok()
+        };
+        let home = computer.dirs.home.as_deref();
+        let text = match backup::pack(&project, home, &folder, (computer.now)(), &watch) {
+            Ok(made) => {
+                let done = format!("Packed: {}, {}", made.file.display(), size_text(made.size));
+                if made.left_out.is_empty() {
+                    done
+                } else {
+                    let names = some_names(&made.left_out);
+                    format!("{done}\nNot in it, because it is a link or cannot be read: {names}")
+                }
+            }
+            Err(BackupError::Cancelled) => "Packing was cancelled".to_owned(),
+            Err(e) => format!("The project was not packed: {e}"),
+        };
         reply.send(Msg::BackupDone(text));
     });
 }

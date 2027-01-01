@@ -25,6 +25,7 @@ crates/
    ├─ app.rs       # HubApp (eframe::App): holds the cards, drains the channel, execute(Action)
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ settings_view.rs # the settings page; pure drawing like view.rs
+   ├─ health_view.rs # the overview on the settings page: is everything fine?
    ├─ background.rs # the hub without a window: symbol beside the clock, one at a time
    ├─ language.rs    # English to German, when a text is shown
    ├─ projects_view.rs # the page with projects and collections; pure drawing
@@ -123,6 +124,8 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
     changes those lists. An app opens a project from its command line: Ungine and Musiton
     `<file>`, Knowlify `--vault <folder>`. A collection (`collections` in the settings file) only
     remembers places, and its projects go into every backup.
+    "As .zip…" packs one project with the same code (`backup::pack`): `<name> <UTC time>.zip` with one
+    folder and no list, never into the project itself. It is a job of the hub like a backup.
 24. `backup.json` also names the installed apps (`apps`). "Install" on the page of a backup installs
     those that this computer lacks, exactly like "Install several…".
 25. `--background` runs the same `HubApp` without a window (`step_without_window`), with a symbol

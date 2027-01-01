@@ -116,7 +116,7 @@ pub fn chosen_folder(root: &Path, app: &AppInfo) -> PathBuf {
 pub fn picked_folder(root: &Path, wanted: Wanted) -> PathBuf {
     match wanted {
         Wanted::App(app) => chosen_folder(root, app),
-        Wanted::Backups => root.join("Backups"),
+        Wanted::Backups | Wanted::Package => root.join("Backups"),
         Wanted::Extra => root.join("Home").join("Samples"),
     }
 }

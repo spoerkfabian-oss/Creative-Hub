@@ -89,5 +89,13 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Timesaver build-24: measuring starts with the hub's window, a crash of the hub leaves a recording
 - [x] That recording shows downloads, installs and removals, step by step
 
+## Phase 9 – Picked on 2027-01-01
+- [x] README in the layout of the suite, with pictures and in German; details in `docs/GUIDE.md`
+- [x] "Settings" > "Overview": is everything fine?
+- [x] "As .zip…": a project as one file (only its own folder, owner's choice)
+- [x] A card that is up to date shows its build once; lines between the groups of settings
+- [x] Plan for a video and pictures (`docs/SHOWCASE.md`); nothing is published before the Windows tests
+- [ ] Tried on Windows
+
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
 - [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts

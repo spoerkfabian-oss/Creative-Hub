@@ -60,6 +60,7 @@ const BOOK: [Chapter; 15] = [
             ("Used last", "\"Projects\" at the top lists what you opened last in Ungine, Musiton and Knowlify. \"Open\" starts the right app with it."),
             ("Collections", "A collection keeps together what belongs together: a game, its songs and its notes. Type a name, click \"Create\", then \"Add to…\" beside a project. \"Open all\" opens everything in it."),
             ("Nothing is moved", "A collection only remembers where the projects are. Removing it deletes no project."),
+            ("As one file", "\"As .zip…\" packs a project into one file in a folder you choose. Sounds and pictures that lie elsewhere are not in it."),
         ],
     },
     Chapter {
@@ -209,6 +210,7 @@ const GERMAN: [Chapter; BOOK.len()] = [
             ("Zuletzt benutzt", "„Projekte“ oben zeigt, was du zuletzt in Ungine, Musiton und Knowlify geöffnet hast. „Öffnen“ startet die richtige App damit."),
             ("Mappen", "Eine Mappe hält zusammen, was zusammengehört: ein Spiel, seine Songs und seine Notizen. Tippe einen Namen, klicke auf „Anlegen“ und dann neben einem Projekt auf „Hinzufügen zu…“. „Alle öffnen“ öffnet alles darin."),
             ("Nichts wird verschoben", "Eine Mappe merkt sich nur, wo die Projekte liegen. Wenn du sie entfernst, wird kein Projekt gelöscht."),
+            ("Als eine Datei", "„Als .zip…“ packt ein Projekt in eine Datei in einem Ordner deiner Wahl. Klänge und Bilder, die woanders liegen, sind nicht dabei."),
         ],
     },
     Chapter {
