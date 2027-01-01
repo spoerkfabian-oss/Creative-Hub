@@ -7,14 +7,19 @@ Game-Engine, ein Musikstudio, Synthesizer und die Werkzeuge drumherum. In Rust g
 
 ![Die Apps in Creative Hub, eine davon mit einem Update](docs/images/apps.png)
 
+*Installierte Apps stehen oben; eine Karte sagt, was an einem Update neu ist.*
+
 ## Download
 
 Aus der [neuesten Version](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest):
 
-- **Windows:** `CreativeHub-setup.exe`, oder `CreativeHub-portable.zip` zum Entpacken an einen beliebigen Ort
-- **Ubuntu, Zorin, Mint, Debian:** `CreativeHub-linux-amd64.deb`
-- **Fedora:** `CreativeHub-linux-x86_64.rpm`
-- **Andere Linux-Systeme:** `CreativeHub-linux-x86_64.tar.gz`; diese Kopie aktualisiert sich nicht selbst
+| System | File |
+|---|---|
+| Windows 10/11 | [`CreativeHub-setup.exe`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-setup.exe) |
+| Windows, ohne Installation | [`CreativeHub-portable.zip`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-portable.zip) |
+| Ubuntu, Zorin, Mint, Debian | [`CreativeHub-linux-amd64.deb`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-linux-amd64.deb) |
+| Fedora | [`CreativeHub-linux-x86_64.rpm`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-linux-x86_64.rpm) |
+| Andere Linux-Systeme (aktualisiert sich nicht selbst) | [`CreativeHub-linux-x86_64.tar.gz`](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest/download/CreativeHub-linux-x86_64.tar.gz) |
 
 > Die Windows-Dateien sind nicht signiert, deshalb kann Windows warnen: „Weitere Informationen“, dann „Trotzdem
 > ausführen“. Mach das nur mit Dateien von der Release-Seite dieses Repositorys. GitHub Actions baut sie aus dem
@@ -28,6 +33,10 @@ Aus der [neuesten Version](https://github.com/spoerkfabian-oss/Creative-Hub/rele
 - **Sicherungen:** die Einstellungen und Projekte aller Apps in einer Datei, auch für den Umzug auf einen anderen Computer.
 - **Eine Übersicht:** ob die Apps aktuell sind, wann du zuletzt gesichert hast und wie viel Platz alles braucht.
 
+![Zwei Spalten mit Apps in einem breiten Fenster](docs/images/wide.png)
+
+*In einem breiten Fenster stehen die Karten nebeneinander.*
+
 | ![Projekte](docs/images/projects.png) | ![Übersicht](docs/images/overview.png) |
 |---|---|
 | Projekte aller Apps | Ist alles in Ordnung? |
@@ -40,7 +49,7 @@ Die Bilder zeigen erfundene Daten (`--demo`) und die englische Oberfläche.
 
 1. Öffne Creative Hub und klicke bei der gewünschten App auf „Installieren“.
 2. Klicke auf „Starten“.
-3. Steht auf einer Karte „Update verfügbar“, klicke auf „Aktualisieren“.
+3. Steht auf einer Karte „Update verfügbar“, klicke auf das blaue „Auf Build … aktualisieren“.
 
 Deutsch stellst du unter „Settings“ > „General“ ein. Alles Weitere steht als kleines Buch im Programm („Anleitung“
 oben) und auf Englisch in [docs/GUIDE.md](docs/GUIDE.md).

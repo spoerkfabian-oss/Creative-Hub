@@ -10,35 +10,35 @@
     "assets": [
       {
         "name": "Musiton-setup.exe",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-41/Musiton-setup.exe",
         "digest": "sha256:F5260CD57AB3C97F7393D8AE036D291D1AB4F6DB128966D4E3C3BA76E50804FF"
       },
       {
         "name": "Musiton-portable.zip",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-41/Musiton-portable.zip",
         "digest": "sha256:fc234c99178165ddc55fdbcd76155e8a8a27e2fda3dd88029361947e3156a6a8"
       },
       {
         "name": "Musiton-linux-amd64.deb",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-41/Musiton-linux-amd64.deb",
         "digest": "sha256:afc89b3ba4fa7a83fa6fe07aba6c70b188f57f9630d352a5da057bfb862a49c6"
       },
       {
         "name": "Musiton-linux-x86_64.rpm",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-41/Musiton-linux-x86_64.rpm",
         "digest": "sha256:f87ef5814fde71be6a2090f5bf044e3c9b3d6b5e83fbf4ebc6c2f706c313823a"
       },
       {
         "name": "Musiton-linux-x86_64.tar.gz",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-41/Musiton-linux-x86_64.tar.gz",
         "digest": "sha256:bb71d82cd27710025f778ecde4f38f29432513254aa66355f761fc4c0d97fb0e"
@@ -56,35 +56,35 @@
     "assets": [
       {
         "name": "Musiton-setup.exe",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-42/Musiton-setup.exe",
         "digest": "sha256:F5260CD57AB3C97F7393D8AE036D291D1AB4F6DB128966D4E3C3BA76E50804FF"
       },
       {
         "name": "Musiton-portable.zip",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-42/Musiton-portable.zip",
         "digest": "sha256:fc234c99178165ddc55fdbcd76155e8a8a27e2fda3dd88029361947e3156a6a8"
       },
       {
         "name": "Musiton-linux-amd64.deb",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-42/Musiton-linux-amd64.deb",
         "digest": "sha256:afc89b3ba4fa7a83fa6fe07aba6c70b188f57f9630d352a5da057bfb862a49c6"
       },
       {
         "name": "Musiton-linux-x86_64.rpm",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-42/Musiton-linux-x86_64.rpm",
         "digest": "sha256:f87ef5814fde71be6a2090f5bf044e3c9b3d6b5e83fbf4ebc6c2f706c313823a"
       },
       {
         "name": "Musiton-linux-x86_64.tar.gz",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-42/Musiton-linux-x86_64.tar.gz",
         "digest": "sha256:bb71d82cd27710025f778ecde4f38f29432513254aa66355f761fc4c0d97fb0e"
@@ -102,35 +102,35 @@
     "assets": [
       {
         "name": "Musiton-setup.exe",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-43/Musiton-setup.exe",
         "digest": "sha256:F5260CD57AB3C97F7393D8AE036D291D1AB4F6DB128966D4E3C3BA76E50804FF"
       },
       {
         "name": "Musiton-portable.zip",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-43/Musiton-portable.zip",
         "digest": "sha256:fc234c99178165ddc55fdbcd76155e8a8a27e2fda3dd88029361947e3156a6a8"
       },
       {
         "name": "Musiton-linux-amd64.deb",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-43/Musiton-linux-amd64.deb",
         "digest": "sha256:afc89b3ba4fa7a83fa6fe07aba6c70b188f57f9630d352a5da057bfb862a49c6"
       },
       {
         "name": "Musiton-linux-x86_64.rpm",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-43/Musiton-linux-x86_64.rpm",
         "digest": "sha256:f87ef5814fde71be6a2090f5bf044e3c9b3d6b5e83fbf4ebc6c2f706c313823a"
       },
       {
         "name": "Musiton-linux-x86_64.tar.gz",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-43/Musiton-linux-x86_64.tar.gz",
         "digest": "sha256:bb71d82cd27710025f778ecde4f38f29432513254aa66355f761fc4c0d97fb0e"
@@ -148,35 +148,35 @@
     "assets": [
       {
         "name": "Musiton-setup.exe",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/nightly/Musiton-setup.exe",
         "digest": "sha256:F5260CD57AB3C97F7393D8AE036D291D1AB4F6DB128966D4E3C3BA76E50804FF"
       },
       {
         "name": "Musiton-portable.zip",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/nightly/Musiton-portable.zip",
         "digest": "sha256:fc234c99178165ddc55fdbcd76155e8a8a27e2fda3dd88029361947e3156a6a8"
       },
       {
         "name": "Musiton-linux-amd64.deb",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/nightly/Musiton-linux-amd64.deb",
         "digest": "sha256:afc89b3ba4fa7a83fa6fe07aba6c70b188f57f9630d352a5da057bfb862a49c6"
       },
       {
         "name": "Musiton-linux-x86_64.rpm",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/nightly/Musiton-linux-x86_64.rpm",
         "digest": "sha256:f87ef5814fde71be6a2090f5bf044e3c9b3d6b5e83fbf4ebc6c2f706c313823a"
       },
       {
         "name": "Musiton-linux-x86_64.tar.gz",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/nightly/Musiton-linux-x86_64.tar.gz",
         "digest": "sha256:bb71d82cd27710025f778ecde4f38f29432513254aa66355f761fc4c0d97fb0e"
@@ -194,35 +194,35 @@
     "assets": [
       {
         "name": "Musiton-setup.exe",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-40/Musiton-setup.exe",
         "digest": "sha256:F5260CD57AB3C97F7393D8AE036D291D1AB4F6DB128966D4E3C3BA76E50804FF"
       },
       {
         "name": "Musiton-portable.zip",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-40/Musiton-portable.zip",
         "digest": "sha256:fc234c99178165ddc55fdbcd76155e8a8a27e2fda3dd88029361947e3156a6a8"
       },
       {
         "name": "Musiton-linux-amd64.deb",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-40/Musiton-linux-amd64.deb",
         "digest": "sha256:afc89b3ba4fa7a83fa6fe07aba6c70b188f57f9630d352a5da057bfb862a49c6"
       },
       {
         "name": "Musiton-linux-x86_64.rpm",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-40/Musiton-linux-x86_64.rpm",
         "digest": "sha256:f87ef5814fde71be6a2090f5bf044e3c9b3d6b5e83fbf4ebc6c2f706c313823a"
       },
       {
         "name": "Musiton-linux-x86_64.tar.gz",
-        "size": 1024,
+        "size": 38400000,
         "content_type": "application/octet-stream",
         "browser_download_url": "https://github.com/spoerkfabian-oss/Musiton/releases/download/build-40/Musiton-linux-x86_64.tar.gz",
         "digest": "sha256:bb71d82cd27710025f778ecde4f38f29432513254aa66355f761fc4c0d97fb0e"

@@ -124,7 +124,7 @@ fn try_portable(
     std::fs::create_dir_all(&dir)?;
     let file = dir.with_extension("zip");
     let system = RealSystem::default();
-    system.download(&asset.url, &file, &Progress::default())?;
+    system.download(&asset.url, &file, u64::MAX, &Progress::default())?;
     let status = Command::new("tar")
         .arg("-xf")
         .arg(&file)

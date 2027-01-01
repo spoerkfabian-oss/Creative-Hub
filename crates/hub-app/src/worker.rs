@@ -355,7 +355,14 @@ pub fn bring_back(
                 failed.push(format!("{name} (please close {} first)", app.name));
                 continue;
             }
-            match restore(&file, part, &computer.dirs, (computer.now)(), &watch) {
+            match restore(
+                &file,
+                part,
+                &computer.dirs,
+                (computer.now)(),
+                &free_space,
+                &watch,
+            ) {
                 Ok(dir) if part.kind == Kind::Project => {
                     back.push(format!("{name} in {}", dir.display()));
                 }
@@ -372,6 +379,13 @@ pub fn bring_back(
         }
         reply.send(Msg::BackupDone(text.join("\n")));
     });
+}
+
+/// The free space for a folder that may not be there yet (`None` = unknown).
+fn free_space(dir: &Path) -> Option<u64> {
+    let there = dir.ancestors().find(|dir| dir.is_dir())?;
+    // Some network drives answer 0 because they do not know; a full disk is noticed anyway.
+    fs4::available_space(there).ok().filter(|free| *free > 0)
 }
 
 /// Removes `app`.

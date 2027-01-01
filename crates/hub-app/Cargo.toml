@@ -25,6 +25,7 @@ rfd = "0.18"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # The symbol beside the clock. "ksni" speaks to the desktop over D-Bus, without GTK.
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
+fs4 = { version = "1", default-features = false, features = ["sync"] }
 
 [lints]
 workspace = true
@@ -39,6 +40,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # The symbol needs Windows' messages, but no window; eframe uses the same version.
 [target.'cfg(windows)'.dependencies]
 winit = { version = "0.30", default-features = false }
+# Runs a setup as administrator.
+runas = "1.2"
 
 [build-dependencies]
 winresource = "0.1"

@@ -180,6 +180,7 @@ pub(crate) mod tests {
                 name: name.to_owned(),
                 url,
                 sha256: None,
+                size: Some(43_000_000),
             };
             check_address(musiton, &asset).is_ok()
         };

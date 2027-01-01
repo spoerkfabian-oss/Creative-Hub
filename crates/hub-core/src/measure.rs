@@ -35,6 +35,7 @@ pub fn stop(program: PathBuf) -> CommandLine {
         args: vec![STOP.into()],
         raw_arg: None,
         env: Vec::new(),
+        administrator: false,
     }
 }
 

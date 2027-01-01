@@ -23,6 +23,7 @@ crates/
 │  └─ source.rs    # ReleaseSource trait, MockSource for tests and the demo
 └─ hub-app/    # the window (egui/eframe), binary `creative-hub`
    ├─ app.rs       # HubApp (eframe::App): holds the cards, drains the channel, execute(Action)
+    ├─ app/         # its parts: install.rs (one app after the other), backup.rs, news.rs, tests.rs
    ├─ view.rs      # cards; pure drawing that returns Actions
    ├─ settings_view.rs # the settings page; pure drawing like view.rs
    ├─ health_view.rs # the overview on the settings page: is everything fine?
@@ -68,7 +69,7 @@ Dependencies point one way: `hub-app` → `hub-core`. `hub-core` never depends o
 6. One job at a time, in this order: pick the file, check its address, is the app closed?,
    download, SHA-256, is the app still closed?, install, look whether the new build is there. A
    job can be cancelled until it installs; from then on the window cannot be closed. "Update
-   all" (`Batch` in `app.rs`) is a list of waiting jobs; each starts when the one before it
+   all" (`Batch` in `app.rs`, `app/install.rs`) is a list of waiting jobs; each starts when the one before it
    ended, however it ended.
 7. Portable copies: the new files are copied into `.creative-hub-update` inside the install
    folder, then exchanged by renaming. Replaced files are kept until the end; on an error, or at
