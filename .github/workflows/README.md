@@ -8,3 +8,6 @@
 - `try-installs.yml`: by hand, or when the trial or the installing changes on a work branch, installs, updates, takes
   back and removes every published app on a real Windows computer (`examples/try_installs.rs`).
   It publishes nothing.
+
+Actions of others are used by commit id, with the version as a comment, so that nobody can change
+what runs here. To take a newer version, replace the id; a run's log shows the ids it used.

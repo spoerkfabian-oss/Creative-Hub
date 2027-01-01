@@ -45,12 +45,12 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: installer
       - name: Install cargo-packager
@@ -80,7 +80,7 @@ jobs:
           if (-not (Test-Path "$dir\creative-hub.exe")) { throw "no program in $dir" }
           if (-not (Test-Path "$dir\uninstall.exe")) { throw "no uninstaller in $dir" }
           if ((Get-Content "$dir\build.txt") -ne $env:CREATIVE_HUB_BUILD) { throw "wrong build.txt" }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows
           path: out/*
@@ -90,12 +90,12 @@ jobs:
     # Ubuntu 22.04 (glibc 2.35): the packages run on Zorin 17, Ubuntu 22.04, Fedora 36 and newer.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: linux-packages
       - name: Install Linux system libraries and package tools
@@ -116,7 +116,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD/target/packages:/p:ro" fedora:latest sh -c \
             'dnf install -y --setopt=install_weak_deps=False /p/CreativeHub-linux-x86_64.rpm && rpm -q creative-hub && test -x /usr/bin/creative-hub'
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: linux
           path: target/packages/*
@@ -130,7 +130,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: all
           merge-multiple: true

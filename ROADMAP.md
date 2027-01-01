@@ -103,10 +103,10 @@ the trial of phase 2 on real computers, at the owner's request.)
 ## Phase 10 – After the code audit (2027-01-02)
 - [x] A download stops when more arrives than announced
 - [x] A backup's size is checked before anything is restored
-- [ ] Workflows use actions by commit id
+- [x] Workflows use actions by commit id
 - [ ] `main` protected on GitHub (owner, with instructions)
 - [ ] `app.rs` split into smaller files
-- [ ] Plan for own signatures
+- [x] Plan for own signatures (`docs/SIGNING.md`); the owner chooses where the key lies
 
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
 - [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts
