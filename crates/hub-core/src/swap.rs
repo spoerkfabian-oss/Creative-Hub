@@ -56,13 +56,14 @@ fn refuse_links(dir: &Path, file: &Path) -> io::Result<()> {
     for folder in file.ancestors().skip(1) {
         // `dir` itself, the last one, may be a link: the user chose it.
         if !folder.as_os_str().is_empty() && dir.join(folder).is_symlink() {
-            return Err(io::Error::other(format!(
-                "{} is a link to another folder",
-                folder.display()
-            )));
+            return Err(is_link(folder));
         }
     }
     Ok(())
+}
+
+fn is_link(folder: &Path) -> io::Error {
+    io::Error::other(format!("{} is a link to another folder", folder.display()))
 }
 
 /// Puts every file of `new` into `dir`, replacing files of the same name. Other files in
@@ -131,25 +132,38 @@ fn clean_up(stage: &Path) -> io::Result<()> {
 /// Puts back the files of an exchange that was stopped midway and removes its leftovers.
 pub fn recover(dir: &Path) -> io::Result<()> {
     let stage = dir.join(STAGE);
+    let (old, added) = (stage.join("old"), stage.join("added"));
+    // The hub makes no links there; the files behind one are not its own.
+    for folder in [&stage, &old, &added] {
+        if folder.is_symlink() {
+            return Err(is_link(folder));
+        }
+    }
     if !stage.is_dir() {
         return Ok(());
     }
-    let (old, added) = (stage.join("old"), stage.join("added"));
     if stage.join(FINISHED).is_file() {
         return clean_up(&stage);
     }
     // Without `old` no file was moved yet.
     if old.is_dir() {
-        if added.is_dir() {
+        let new = match added.is_dir() {
+            true => files_in(&added)?,
+            false => Vec::new(),
+        };
+        let kept = files_in(&old)?;
+        // All of them first, so that nothing is changed if one is refused.
+        for file in new.iter().chain(&kept) {
+            refuse_links(dir, file)?;
+        }
+        for file in new {
             // Left behind, a new `build.txt` would make the old program look updated.
-            for file in files_in(&added)? {
-                let file = dir.join(file);
-                if file.symlink_metadata().is_ok() {
-                    std::fs::remove_file(file)?;
-                }
+            let file = dir.join(file);
+            if file.symlink_metadata().is_ok() {
+                std::fs::remove_file(file)?;
             }
         }
-        for file in files_in(&old)? {
+        for file in kept {
             std::fs::rename(old.join(&file), dir.join(&file))?;
         }
     }
@@ -225,6 +239,44 @@ mod tests {
         assert_eq!(read(outside.join("sub/a")), "mine");
         assert_eq!(read(dir.join("App.exe")), "1");
         assert!(!dir.join(STAGE).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn going_back_does_not_touch_files_behind_links() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, outside) = (tmp.path().join("app"), tmp.path().join("outside"));
+        let stage = dir.join(STAGE);
+        put(dir.join("a"), "2");
+        put(stage.join("old/a"), "1");
+        put(stage.join("old/data/b"), "1");
+        put(stage.join("added/data/c"), "");
+        put(outside.join("b"), "mine");
+        put(outside.join("c"), "mine");
+        symlink(&outside, dir.join("data")).unwrap();
+        assert!(recover(&dir).is_err());
+        assert_eq!(read(dir.join("a")), "2", "nothing is changed");
+        // Without the link it goes on.
+        fs::remove_file(dir.join("data")).unwrap();
+        fs::create_dir(dir.join("data")).unwrap();
+        recover(&dir).unwrap();
+        assert_eq!(read(dir.join("a")), "1");
+        assert_eq!(read(dir.join("data/b")), "1");
+
+        // The staging folder itself, or a folder in it.
+        put(outside.join("old/a"), "other");
+        symlink(&outside, &stage).unwrap();
+        assert!(recover(&dir).is_err());
+        fs::remove_file(&stage).unwrap();
+        fs::create_dir(&stage).unwrap();
+        symlink(outside.join("old"), stage.join("old")).unwrap();
+        assert!(recover(&dir).is_err());
+        assert_eq!(read(dir.join("a")), "1");
+        for file in ["b", "c"] {
+            assert_eq!(read(outside.join(file)), "mine");
+        }
+        assert_eq!(read(outside.join("old/a")), "other");
     }
 
     #[test]
