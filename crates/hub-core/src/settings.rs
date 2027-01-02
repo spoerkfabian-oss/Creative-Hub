@@ -1,6 +1,7 @@
 //! What the hub remembers: folders the user chose, builds the hub installed and the user's choices.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -392,6 +393,9 @@ impl Store {
     /// Changes the settings and saves them. They hold for this run even if saving fails. What
     /// another hub saved meanwhile (one in the background, or a second window) stays.
     pub fn change(&mut self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+        // Held until everything is saved. Without it (a drive that knows no locks) only two
+        // changes in the same moment could get in each other's way.
+        let _alone = self.alone();
         if !self.locked && !self.unsaved {
             // Damaged: what this hub knows is better. Gone: it is written anew.
             match std::fs::read(&self.file).map(|b| Settings::parse(&String::from_utf8_lossy(&b))) {
@@ -405,6 +409,17 @@ impl Store {
         let saved = self.save();
         self.unsaved = saved.is_err();
         saved
+    }
+
+    /// Waits until no other hub changes the settings; they do so until the file is dropped.
+    fn alone(&self) -> io::Result<File> {
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let lock = self.file.with_extension("lock");
+        let lock = File::options().create(true).append(true).open(lock)?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     /// Writes the settings into the file.
@@ -457,6 +472,25 @@ mod tests {
                 modified: 20,
             },
         }
+    }
+
+    #[test]
+    fn two_hubs_that_save_at_once_lose_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("hub/settings.json");
+        std::thread::scope(|threads| {
+            for hub in 0..4 {
+                let file = file.clone();
+                threads.spawn(move || {
+                    let mut store = Store::load(file);
+                    for n in 0..25 {
+                        let name = format!("{hub}-{n}");
+                        store.change(|s| s.add_collection(&name)).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(Store::load(file).settings().collections().len(), 100);
     }
 
     #[test]

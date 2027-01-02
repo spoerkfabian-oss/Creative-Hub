@@ -206,6 +206,68 @@ fn a_project_is_packed_alone() {
 }
 
 #[test]
+fn two_hubs_do_not_write_the_same_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = home(tmp.path());
+    let home = dirs.home.as_deref().unwrap();
+    let target = tmp.path().join("usb");
+    let notes = Project {
+        app: AppId::Knowlify,
+        path: home.join("Notes"),
+    };
+    let pack = |watch: Watch<'_>| pack(&notes, Some(home), &target, NOW, watch);
+    let plan = plan(&dirs, None, &[], &[]);
+    let create = |watch: Watch<'_>| create(&plan, &target, None, None, NOW, watch);
+    let taken = |result: Result<Made, BackupError>| match result {
+        Err(BackupError::Io(e)) => e.kind() == io::ErrorKind::AlreadyExists,
+        _ => false,
+    };
+    // The second hub comes while the first one writes and while it reads the file again.
+    let packed = pack(&|_, _| {
+        assert!(taken(pack(&all)));
+        true
+    });
+    let saved = create(&|_, _| {
+        assert!(taken(create(&all)));
+        true
+    });
+    for made in [packed.unwrap(), saved.unwrap()] {
+        assert!(!inside(&made.file).is_empty());
+    }
+    assert!(taken(pack(&all)) && taken(create(&all)));
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 2, "nothing half");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_brought_back_through_a_link_to_a_wrong_place() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = home(tmp.path());
+    let home = dirs.home.clone().unwrap();
+    let part = |parts: &[&str]| Part {
+        app: None,
+        kind: Kind::Project,
+        name: "x".to_owned(),
+        folder: "projects/folders/x".to_owned(),
+        place: Origin::BelowHome(parts.iter().map(|p| (*p).to_owned()).collect()),
+    };
+    let place = |parts: &[&str]| project_place(&part(parts), &dirs);
+    fs::create_dir(home.join("Disk")).unwrap();
+    symlink(home.join("Disk"), home.join("Music")).unwrap();
+    symlink(home.join(".config"), home.join("Look")).unwrap();
+    assert_eq!(place(&["Music", "x"]).unwrap(), home.join("Music/x"));
+    assert_eq!(place(&["Look", "x"]).unwrap(), home.join("Restored/x"));
+    // The project's folder itself.
+    let names = [OsString::from("a")];
+    let free = free_place(home.join("Music"), &names);
+    assert_eq!(free, home.join("Music (restored)"));
+    assert_eq!(free_place(home.join("Disk"), &names), home.join("Disk"));
+    symlink(home.join(".config"), home.join("Restored")).unwrap();
+    assert!(place(&["Look", "x"]).is_err());
+}
+
+#[test]
 fn another_computer_gets_everything_back() {
     let tmp = tempfile::tempdir().unwrap();
     let dirs = home(tmp.path());

@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::{Duration, UNIX_EPOCH};
@@ -242,6 +242,7 @@ const PLACES: [Place; 11] = [
             "background.lock",
             "background.stop",
             "window.lock",
+            "settings.lock",
         ],
     },
 ];
@@ -463,15 +464,29 @@ pub fn create(
     fs::create_dir_all(dir)?;
     let app_part = app.map_or(String::new(), |a| format!("{}-", a.key()));
     let file = dir.join(format!("{PREFIX}{app_part}{}.zip", stamp(now)));
-    if file.exists() {
-        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
-    }
     remove_unfinished(dir)?;
     let part = file.with_extension("part");
-    let written = write_zip(&part, &sources, &mut left_out, watch, |left_out| {
+    let out = begin(&part, &file)?;
+    let written = write_zip(&out, &sources, &mut left_out, watch, |left_out| {
         Some(list_text(&entries, app, hub, now, plan, left_out))
     });
+    drop(out);
     finish(written, &part, file, left_out)
+}
+
+/// Creates `part`, which will become `file`; an error if one of them is there. Another hub may
+/// write the same in the same second. Until it is closed, [`remove_unfinished`] leaves it alone.
+fn begin(part: &Path, file: &Path) -> io::Result<File> {
+    let out = private_file(part)?;
+    // Without locks (on some network drives) only the next backup must not come too early.
+    let _ = out.try_lock();
+    // Only now: whoever wrote it had `part` until then.
+    if file.exists() {
+        drop(out);
+        fs::remove_file(part)?;
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    Ok(out)
 }
 
 /// Gives the written zip file `part` its name `file`, or deletes it if writing failed.
@@ -530,10 +545,9 @@ pub fn pack(
     collect(item, dir, name, &mut sources, &mut left_out);
     let file = dir.join(format!("{name} {}.zip", stamp(now)));
     let part = dir.join(format!("{name} {}.part", stamp(now)));
-    if file.exists() || part.exists() {
-        return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
-    }
-    let written = write_zip(&part, &sources, &mut left_out, watch, |_| None);
+    let out = begin(&part, &file)?;
+    let written = write_zip(&out, &sources, &mut left_out, watch, |_| None);
+    drop(out);
     finish(written, &part, file, left_out)
 }
 
@@ -550,16 +564,23 @@ fn plain_name(name: &str) -> String {
     name.trim().to_owned()
 }
 
-/// Deletes what backups left in `dir` that were stopped with the hub.
+/// Deletes what backups left in `dir` that were stopped with the hub, but not what another hub
+/// writes at the moment.
 fn remove_unfinished(dir: &Path) -> io::Result<()> {
     for entry in fs::read_dir(dir)?.flatten() {
         let name = entry.file_name();
         let part = name.to_str().and_then(|n| n.strip_suffix(".part"));
-        if part.is_some_and(|n| read_name(n).is_some()) {
+        if part.is_some_and(|n| read_name(n).is_some()) && !in_use(&entry.path()) {
             fs::remove_file(entry.path())?;
         }
     }
     Ok(())
+}
+
+/// Whether another hub writes the file `part` at the moment.
+fn in_use(part: &Path) -> bool {
+    let lock = File::open(part).map(|file| file.try_lock());
+    matches!(lock, Ok(Err(TryLockError::WouldBlock)))
 }
 
 /// The folder of `item` in the zip file; no two are the same, whatever their case.
@@ -681,7 +702,7 @@ fn list_text(
 /// Writes the zip file `part` with `sources` and the list that `list` makes, if any, and reads it
 /// back.
 fn write_zip(
-    part: &Path,
+    part: &File,
     sources: &[Source],
     left_out: &mut Vec<String>,
     watch: Watch<'_>,
@@ -698,7 +719,7 @@ fn write_zip(
             false => Err(BackupError::Cancelled),
         }
     };
-    let mut zip = ZipWriter::new(BufWriter::new(private_file(part)?));
+    let mut zip = ZipWriter::new(BufWriter::new(part));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut count = 0;
     for source in sources {
@@ -736,11 +757,10 @@ fn write_zip(
         count += 1;
     }
     let file = zip.finish().map_err(zip_error)?;
-    let file = file.into_inner().map_err(|e| e.into_error())?;
-    file.sync_all()?;
-    drop(file);
+    file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
 
-    let mut zip = open_zip(part)?;
+    let zip = ZipArchive::new(BufReader::new(part));
+    let mut zip = zip.map_err(|_| BackupError::Damaged)?;
     if zip.len() != count {
         return Err(BackupError::Damaged);
     }
@@ -774,10 +794,10 @@ fn copy(
     }
 }
 
-/// Creates `path` so that only this user can read it.
+/// Creates the new file `path` so that only this user can read it.
 fn private_file(path: &Path) -> io::Result<File> {
     let mut options = File::options();
-    options.write(true).create(true).truncate(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -1139,17 +1159,41 @@ fn project_place(part: &Part, dirs: &UserDirs) -> Result<PathBuf, BackupError> {
     };
     let name = part.folder.rsplit('/').next().filter(|n| is_plain(n));
     let restored = || home.join("Restored").join(name.unwrap_or("Project"));
-    Ok(place.unwrap_or_else(restored))
+    let place = place.filter(|p| leads_to_plain(p, home));
+    let place = place.unwrap_or_else(restored);
+    if !leads_to_plain(&place, home) {
+        return Err(io::Error::other("the folder \"Restored\" is a link to another folder").into());
+    }
+    Ok(place)
 }
 
-/// `place` if none of `names` is in it, or a new folder beside it.
+/// Whether the folder around `place` is one for projects even if links lead there, such as
+/// `Music` on another drive.
+fn leads_to_plain(place: &Path, home: &Path) -> bool {
+    let there = place.ancestors().skip(1).find(|dir| dir.exists());
+    let Some(Ok(real)) = there.map(fs::canonicalize) else {
+        return false;
+    };
+    let real_home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let below = real.strip_prefix(&real_home).unwrap_or(&real);
+    below.components().all(|c| match c {
+        Component::Normal(name) => name.to_str().is_some_and(is_plain),
+        Component::Prefix(p) => matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)),
+        _ => true,
+    })
+}
+
+/// `place` if none of `names` is in it, or a new folder beside it. Never a link: what it leads
+/// to is not the folder that was backed up.
 fn free_place(place: PathBuf, names: &[OsString]) -> PathBuf {
     let free = |dir: &Path| {
-        fs::symlink_metadata(dir).is_err()
-            || dir.is_dir()
+        // A link to a folder is no folder here.
+        fs::symlink_metadata(dir).map_or(true, |data| {
+            data.is_dir()
                 && names
                     .iter()
                     .all(|n| fs::symlink_metadata(dir.join(n)).is_err())
+        })
     };
     if free(&place) {
         return place;
