@@ -88,13 +88,38 @@ fn hide(mut text: String, home: &str) -> String {
         home.replace('\\', "/"),
         home.to_owned(),
     ] {
-        let home = home.to_ascii_lowercase();
-        // Lower case letters of ASCII take as many bytes, so the places are the same.
-        while let Some(at) = text.to_ascii_lowercase().find(&home) {
-            text.replace_range(at..at + home.len(), "~");
+        let home: String = home.chars().flat_map(char::to_lowercase).collect();
+        let mut hidden = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(first) = rest.chars().next() {
+            if let Some(after) = without(rest, &home) {
+                hidden.push('~');
+                rest = after;
+            } else {
+                hidden.push(first);
+                rest = &rest[first.len_utf8()..];
+            }
         }
+        text = hidden;
     }
     text
+}
+
+/// What follows `start`, written in lower case, at the start of `text`, whatever the case there.
+fn without<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let mut wanted = start.chars();
+    let mut rest = text.chars();
+    while !wanted.as_str().is_empty() {
+        // One letter may become several in lower case.
+        if !rest
+            .next()?
+            .to_lowercase()
+            .all(|c| wanted.next() == Some(c))
+        {
+            return None;
+        }
+    }
+    Some(rest.as_str())
 }
 
 /// How an app was installed.
@@ -168,5 +193,12 @@ mod tests {
     fn every_spelling_of_the_home_folder_is_hidden() {
         let text = r#"C:\Users\Änna\a "C:\\Users\\Änna\\b" c:/users/Änna/c"#;
         assert_eq!(hide(text.to_owned(), r"C:\Users\Änna"), r#"~\a "~\\b" ~/c"#);
+        // Also in another case, and with letters that take more bytes in the other case.
+        assert_eq!(hide("c:/users/änna/c Ä".into(), r"C:\Users\Änna"), "~/c Ä");
+        assert_eq!(hide("İ C:/USERS/İ/c".into(), r"C:\Users\İ"), "İ ~/c");
+        assert_eq!(
+            hide("C:/Users/Änn".into(), r"C:\Users\Änna"),
+            "C:/Users/Änn"
+        );
     }
 }
