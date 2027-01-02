@@ -110,5 +110,14 @@ the trial of phase 2 on real computers, at the owner's request.)
 - [x] Desktop messages on Windows without PowerShell
 - [x] Switching the measuring off and on again while Timesaver is replaced no longer ends the pause
 
+## Phase 11 – Signed releases (owner, 2027-01-02)
+Only what the owner has approved on their own device is installed. Plan and format: `docs/SIGNING.md`.
+- [x] Crate `suite-signing`: Ed25519 and ML-DSA-65 together, one exact text form, attack tests.
+- [ ] Approval program for Linux: make keys, show waiting builds of all apps, approve them together.
+- [ ] Approval on the owner's Android phone.
+- [ ] The workflow publishes builds as pre-releases until they are approved.
+- [ ] The hub refuses builds without a right signature, for itself and for apps that sign.
+- [ ] The other apps check signatures in their own updaters.
+
 ## Later – to look at after phase 8 (passed on by the Musiton session as the owner's wish)
 - [x] A well laid out guide inside the hub, like a small book: installing, updating, going back, removing, what to do when something fails, a short page per app with its main functions and shortcuts

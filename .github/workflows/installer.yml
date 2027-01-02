@@ -71,6 +71,22 @@ jobs:
           7z a out/CreativeHub-portable.zip ./target/release/creative-hub.exe ./target/release/build.txt
           7z l out/CreativeHub-portable.zip
           cp target/packages/*.exe out/CreativeHub-setup.exe
+      - name: The portable hub loads no library that lies beside it
+        # A download folder may hold anything. The wrong argument keeps the hub open with a message.
+        shell: pwsh
+        run: |
+          Expand-Archive out/CreativeHub-portable.zip beside
+          $names = 'userenv', 'uxtheme', 'pdh', 'powrprof', 'msimg32', 'dwmapi', 'opengl32', 'vcruntime140'
+          foreach ($name in $names) { Copy-Item "$env:SystemRoot\System32\$name.dll" beside }
+          $hub = Start-Process -PassThru beside/creative-hub.exe --wrong
+          Start-Sleep 10
+          if ($hub.HasExited) { throw "the hub did not start: code $($hub.ExitCode)" }
+          $loaded = (Get-Process -Id $hub.Id).Modules.FileName
+          Stop-Process -Id $hub.Id
+          $beside = $loaded | Where-Object { $_ -like "$PWD\beside\*.dll" }
+          if ($loaded.Count -lt 10) { throw "the list of libraries is not complete" }
+          if ($beside) { throw "loaded from beside the hub: $beside" }
+          if ($loaded -like '*vcruntime140.dll') { throw "needs a library that new computers lack" }
       - name: The setup installs where the hub expects it
         shell: pwsh
         run: |
