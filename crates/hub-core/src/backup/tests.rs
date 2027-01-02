@@ -282,7 +282,7 @@ fn nothing_is_brought_back_through_a_link_to_a_wrong_place() {
         folder: "projects/folders/x".to_owned(),
         place: Origin::BelowHome(parts.iter().map(|p| (*p).to_owned()).collect()),
     };
-    let place = |parts: &[&str]| project_place(&part(parts), &dirs);
+    let place = |parts: &[&str]| project_place(&part(parts), &dirs, &[]);
     fs::create_dir(home.join("Disk")).unwrap();
     symlink(home.join("Disk"), home.join("Music")).unwrap();
     symlink(home.join(".config"), home.join("Look")).unwrap();
@@ -450,7 +450,7 @@ fn a_project_never_goes_into_a_folder_of_programs() {
     let tmp = tempfile::tempdir().unwrap();
     let dirs = home(tmp.path());
     let home = dirs.home.clone().unwrap();
-    let place = |origin: Origin| {
+    let with = |origin: Origin, names: &[OsString]| {
         let part = Part {
             app: None,
             kind: Kind::Project,
@@ -458,8 +458,9 @@ fn a_project_never_goes_into_a_folder_of_programs() {
             folder: "projects/folders/x".to_owned(),
             place: origin,
         };
-        project_place(&part, &dirs).unwrap()
+        project_place(&part, &dirs, names).unwrap()
     };
+    let place = |origin: Origin| with(origin, &[]);
     let below = |parts: &[&str]| Origin::BelowHome(parts.iter().map(|p| (*p).to_owned()).collect());
     assert_eq!(place(below(&["Music", "x"])), home.join("Music/x"));
     let restored = home.join("Restored/x");
@@ -472,12 +473,21 @@ fn a_project_never_goes_into_a_folder_of_programs() {
         below(&["AppData.", "Roaming"]),
         below(&["APPDAT~1", "Roaming"]),
         below(&["a/../../b"]),
+        below(&["bin"]),
+        below(&["Documents", "PowerShell"]),
+        below(&["OneDrive", "Documents", "WindowsPowerShell", "x"]),
         Origin::Path(home.join(".config/autostart")),
         Origin::Path("relative".into()),
         Origin::Path(tmp.path().join("ANNA").join("x")),
         Origin::Path(tmp.path().join("no drive/x")),
     ] {
         assert_eq!(place(bad.clone()), restored, "{bad:?}");
+    }
+    // The folder itself is fine, but not what would come into it.
+    let documents = || below(&["Documents"]);
+    assert_eq!(with(documents(), &["a".into()]), home.join("Documents"));
+    for bad in ["PowerShell", "windowspowershell", "PowerShell."] {
+        assert_eq!(with(documents(), &[bad.into()]), restored, "{bad}");
     }
 }
 

@@ -612,9 +612,10 @@ fn collect(
 ) {
     // The same folder may be written in several ways: with links, or in other case on Windows.
     // With the backups in it, each backup would hold all the earlier ones.
-    let root = fs::canonicalize(&item.root).ok();
-    let backups = root.zip(fs::canonicalize(backups).ok());
-    let backups = backups.and_then(|(root, b)| Some(b.strip_prefix(root).ok()?.to_path_buf()));
+    // Some drives cannot say where a folder really lies: then the paths as they are written count.
+    let real = fs::canonicalize(&item.root).and_then(|r| Ok((r, fs::canonicalize(backups)?)));
+    let (root, backups) = real.unwrap_or_else(|_| (item.root.clone(), backups.to_path_buf()));
+    let backups = backups.strip_prefix(root).ok().map(Path::to_path_buf);
     // Folders still to be looked at, with their path inside the item.
     let mut open = vec![(item.root.clone(), String::new())];
     while let Some((dir, inside)) = open.pop() {
@@ -1094,7 +1095,7 @@ pub fn restore(
             let aside = dir.join(format!("{ASIDE}{}", stamp(now)));
             (dir, Some(free_place(aside, &names)))
         }
-        Kind::Project => (free_place(project_place(part, dirs)?, &names), None),
+        Kind::Project => (free_place(project_place(part, dirs, &names)?, &names), None),
     };
     let (entries, total) = entries_below(&mut zip, &start)?;
     let unpacked = target.join(UNPACKED);
@@ -1120,24 +1121,32 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Folders of the system and of programs; projects are never brought back into them.
-const NOT_FOR_PROJECTS: [&str; 5] = [
+/// Folders of PowerShell in "Documents": a script in them runs whenever it starts.
+const POWERSHELL: [&str; 2] = ["powershell", "windowspowershell"];
+
+/// Folders of the system and of programs; projects are never brought back into them, nor into
+/// those of [`POWERSHELL`].
+const NOT_FOR_PROJECTS: [&str; 6] = [
     "appdata",
     "programdata",
     "program files",
     "program files (x86)",
     "windows",
+    // Linux finds programs in the one of the home folder first.
+    "bin",
 ];
 
 /// Whether `name` is the name of one folder that may lead to a project. Windows ignores the case
 /// as well as dots and spaces at the end, and knows short names with `~`.
 fn is_plain(name: &str) -> bool {
+    let lower = name.to_lowercase();
     let mut parts = Path::new(name).components();
     let one = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
     one && !name.starts_with('.')
         && !name.ends_with(['.', ' '])
         && !name.contains(['\\', ':', '~'])
-        && !NOT_FOR_PROJECTS.contains(&name.to_lowercase().as_str())
+        && !NOT_FOR_PROJECTS.contains(&lower.as_str())
+        && !POWERSHELL.contains(&lower.as_str())
 }
 
 /// Whether `path` lies in `dir`, whatever the case.
@@ -1146,10 +1155,10 @@ fn lies_in(path: &Path, dir: &Path) -> bool {
     lower(path).starts_with(lower(dir))
 }
 
-/// Where a project was, if a project may be there; otherwise a folder "Restored" in the home
-/// folder. The list in a backup is not trusted: nothing goes into hidden folders or those of
-/// programs.
-fn project_place(part: &Part, dirs: &UserDirs) -> Result<PathBuf, BackupError> {
+/// Where a project with `names` in it was, if a project may be there; otherwise a folder
+/// "Restored" in the home folder. The list in a backup is not trusted: nothing goes into hidden
+/// folders or those of programs.
+fn project_place(part: &Part, dirs: &UserDirs, names: &[OsString]) -> Result<PathBuf, BackupError> {
     let home = dirs
         .home
         .as_ref()
@@ -1180,7 +1189,11 @@ fn project_place(part: &Part, dirs: &UserDirs) -> Result<PathBuf, BackupError> {
     };
     let name = part.folder.rsplit('/').next().filter(|n| is_plain(n));
     let restored = || home.join("Restored").join(name.unwrap_or("Project"));
-    let place = place.filter(|p| leads_to_plain(p, home));
+    let script = |n: &OsString| {
+        let name = n.to_string_lossy().to_lowercase();
+        POWERSHELL.contains(&name.trim_end_matches(['.', ' ']))
+    };
+    let place = place.filter(|p| leads_to_plain(p, home) && !names.iter().any(script));
     let place = place.unwrap_or_else(restored);
     if !leads_to_plain(&place, home) {
         return Err(io::Error::other("the folder \"Restored\" is a link to another folder").into());
