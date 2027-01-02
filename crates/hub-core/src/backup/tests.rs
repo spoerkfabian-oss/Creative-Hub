@@ -143,6 +143,36 @@ fn a_backup_holds_the_files_but_no_secrets_and_no_others() {
     assert_eq!(list(&target).len(), 2);
 }
 
+/// Whether a second backup of the folder `chosen` in `target` holds the first one; both are
+/// named from a folder that holds the home folder `anna` and `link`, a link to its documents.
+fn holds_the_first(chosen: &str, target: &str) -> bool {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = home(tmp.path());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tmp.path().join("anna/Documents"), tmp.path().join("link")).unwrap();
+    let target = tmp.path().join(target);
+    let plan = plan(&dirs, None, &[tmp.path().join(chosen)], &[]);
+    create(&plan, &target, None, None, NOW, &all).unwrap();
+    let made = create(&plan, &target, None, None, NOW + 1, &all).unwrap();
+    let files = inside(&made.file);
+    assert!(files.iter().any(|f| f.ends_with("/tax.pdf")), "{files:?}");
+    files.iter().any(|f| f.ends_with(".zip"))
+}
+
+#[test]
+fn a_backup_never_holds_earlier_backups() {
+    // The folder with the backups is backed up itself, or one around it.
+    assert!(!holds_the_first("anna/Documents", "anna/Documents"));
+    assert!(!holds_the_first("anna/Documents", "anna/Documents/Backups"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_hide_that_backups_lie_inside() {
+    assert!(!holds_the_first("anna/Documents", "link/Backups"));
+    assert!(!holds_the_first("link", "anna/Documents/Backups"));
+}
+
 #[test]
 fn a_stopped_backup_leaves_nothing_behind() {
     let tmp = tempfile::tempdir().unwrap();

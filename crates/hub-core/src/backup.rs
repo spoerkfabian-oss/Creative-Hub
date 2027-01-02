@@ -610,6 +610,11 @@ fn collect(
     sources: &mut Vec<Source>,
     left_out: &mut Vec<String>,
 ) {
+    // The same folder may be written in several ways: with links, or in other case on Windows.
+    // With the backups in it, each backup would hold all the earlier ones.
+    let root = fs::canonicalize(&item.root).ok();
+    let backups = root.zip(fs::canonicalize(backups).ok());
+    let backups = backups.and_then(|(root, b)| Some(b.strip_prefix(root).ok()?.to_path_buf()));
     // Folders still to be looked at, with their path inside the item.
     let mut open = vec![(item.root.clone(), String::new())];
     while let Some((dir, inside)) = open.pop() {
@@ -617,7 +622,11 @@ fn collect(
             left_out.push(dir.display().to_string());
             continue;
         };
-        for entry in list.flatten() {
+        for entry in list {
+            let Ok(entry) = entry else {
+                left_out.push(dir.display().to_string());
+                continue;
+            };
             let (path, name) = (entry.path(), entry.file_name());
             if inside.is_empty() && !item.only.is_empty() && !item.only.contains(&name) {
                 continue;
@@ -632,7 +641,16 @@ fn collect(
                 format!("{inside}/{name}")
             };
             let ours = inside.is_empty() && (name.starts_with(ASIDE) || name == UNPACKED);
-            if ours || path == backups || item.skip.contains(&below.as_str()) {
+            let old_backup = match backups.as_deref() {
+                // They lie beside other files of the user.
+                Some(dir) if dir.as_os_str().is_empty() => {
+                    let stem = below.strip_suffix(".zip").or(below.strip_suffix(".part"));
+                    stem.is_some_and(|n| read_name(n).is_some())
+                }
+                Some(dir) => dir == Path::new(&below),
+                None => false,
+            };
+            if ours || old_backup || item.skip.contains(&below.as_str()) {
                 continue;
             }
             // Windows would take it for a folder.
