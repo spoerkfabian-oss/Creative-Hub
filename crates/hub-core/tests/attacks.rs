@@ -85,7 +85,8 @@ fn link(to: &Path, at: &Path) {
     {
         let mut run = std::process::Command::new("cmd");
         run.args(["/c", "mklink", "/J"]).arg(at).arg(to);
-        assert!(run.output().unwrap().status.success());
+        let done = run.output().unwrap();
+        assert!(done.status.success(), "{to:?} {at:?} {done:?}");
     }
 }
 
@@ -128,7 +129,7 @@ fn home(root: &Path) -> UserDirs {
     let platform = Platform::current();
     let mut dirs = UserDirs::none(platform);
     let config = match platform {
-        Platform::Windows => home.join("AppData/Roaming"),
+        Platform::Windows => home.join("AppData").join("Roaming"),
         Platform::Linux => home.join(".config"),
     };
     write(config.join("own.txt"), "own");
