@@ -18,6 +18,8 @@ pub struct GithubSource {
 impl Default for GithubSource {
     fn default() -> Self {
         let agent = ureq::Agent::config_builder()
+            // Also after a redirect: the answer holds the checksums of the downloads.
+            .https_only(true)
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
             .user_agent("creative-hub")
@@ -79,6 +81,13 @@ fn check(status: u16, ratelimit_remaining: Option<&str>) -> Result<(), FetchErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_is_asked_without_encryption() {
+        let source = GithubSource::default();
+        let asked = source.agent.get("http://localhost:1/").call();
+        assert!(matches!(asked, Err(ureq::Error::RequireHttpsOnly(_))));
+    }
 
     #[test]
     fn statuses_map_to_plain_errors() {
