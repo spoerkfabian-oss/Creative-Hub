@@ -470,8 +470,7 @@ pub fn create(
     let written = write_zip(&out, &sources, &mut left_out, watch, |left_out| {
         Some(list_text(&entries, app, hub, now, plan, left_out))
     });
-    drop(out);
-    finish(written, &part, file, left_out)
+    finish(written, out, &part, file, left_out)
 }
 
 /// Creates `part`, which will become `file`; an error if one of them is there. Another hub may
@@ -489,14 +488,17 @@ fn begin(part: &Path, file: &Path) -> io::Result<File> {
     Ok(out)
 }
 
-/// Gives the written zip file `part` its name `file`, or deletes it if writing failed.
+/// Gives the written zip file `part` its name `file`, or deletes it if writing failed. `out` is
+/// `part`, still open: no other hub takes it for a leftover before it has its name.
 fn finish(
     written: Result<(), BackupError>,
+    out: File,
     part: &Path,
     file: PathBuf,
     left_out: Vec<String>,
 ) -> Result<Made, BackupError> {
     let done = written.and_then(|()| Ok(fs::rename(part, &file)?));
+    drop(out);
     if let Err(e) = done {
         // Nobody takes half a backup for a whole one.
         let _ = fs::remove_file(part);
@@ -547,8 +549,7 @@ pub fn pack(
     let part = dir.join(format!("{name} {}.part", stamp(now)));
     let out = begin(&part, &file)?;
     let written = write_zip(&out, &sources, &mut left_out, watch, |_| None);
-    drop(out);
-    finish(written, &part, file, left_out)
+    finish(written, out, &part, file, left_out)
 }
 
 /// `name` with only such characters as every system allows in a file name.
@@ -579,7 +580,9 @@ fn remove_unfinished(dir: &Path) -> io::Result<()> {
 
 /// Whether another hub writes the file `part` at the moment.
 fn in_use(part: &Path) -> bool {
-    let lock = File::open(part).map(|file| file.try_lock());
+    // Some network drives lock only files that may be written.
+    let file = File::options().read(true).write(true).open(part);
+    let lock = file.map(|file| file.try_lock());
     matches!(lock, Ok(Err(TryLockError::WouldBlock)))
 }
 
@@ -1178,7 +1181,7 @@ fn leads_to_plain(place: &Path, home: &Path) -> bool {
     let below = real.strip_prefix(&real_home).unwrap_or(&real);
     below.components().all(|c| match c {
         Component::Normal(name) => name.to_str().is_some_and(is_plain),
-        Component::Prefix(p) => matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)),
+        // Also a network folder: only the user can have given it a drive letter or a link.
         _ => true,
     })
 }

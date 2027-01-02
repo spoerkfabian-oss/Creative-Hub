@@ -417,7 +417,9 @@ impl Store {
             std::fs::create_dir_all(dir)?;
         }
         let lock = self.file.with_extension("lock");
-        let lock = File::options().create(true).append(true).open(lock)?;
+        // Windows locks no file that is opened only to append.
+        let mut options = File::options();
+        let lock = options.read(true).append(true).create(true).open(lock)?;
         lock.lock()?;
         Ok(lock)
     }
