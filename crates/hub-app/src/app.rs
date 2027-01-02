@@ -24,7 +24,7 @@ use trace_client::{frame_mark, zone};
 
 use crate::computer::Computer;
 use crate::guide::guide_ui;
-use crate::job::{Installer, JobError, Progress, Stage};
+use crate::job::{system_root, Installer, JobError, Progress, Stage};
 use crate::language::{show_in, tr};
 use crate::look;
 use crate::projects_view::{projects_ui, Projects};
@@ -850,8 +850,9 @@ impl HubApp {
     /// Opens a folder in the file manager, or a web page in the browser.
     fn open(&mut self, what: impl AsRef<std::ffi::OsStr>) {
         let opener = match Platform::current() {
-            Platform::Windows => "explorer",
-            Platform::Linux => "xdg-open",
+            // Only Windows' own: a file of that name may lie beside a hub in "Downloads".
+            Platform::Windows => system_root().join("explorer.exe"),
+            Platform::Linux => "xdg-open".into(),
         };
         match std::process::Command::new(opener).arg(what).spawn() {
             // Waited for off the UI thread, so no finished process is left behind.

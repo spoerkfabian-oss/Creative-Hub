@@ -143,6 +143,36 @@ fn a_backup_holds_the_files_but_no_secrets_and_no_others() {
     assert_eq!(list(&target).len(), 2);
 }
 
+/// Whether a second backup of the folder `chosen` in `target` holds the first one; both are
+/// named from a folder that holds the home folder `anna` and `link`, a link to its documents.
+fn holds_the_first(chosen: &str, target: &str) -> bool {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = home(tmp.path());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tmp.path().join("anna/Documents"), tmp.path().join("link")).unwrap();
+    let target = tmp.path().join(target);
+    let plan = plan(&dirs, None, &[tmp.path().join(chosen)], &[]);
+    create(&plan, &target, None, None, NOW, &all).unwrap();
+    let made = create(&plan, &target, None, None, NOW + 1, &all).unwrap();
+    let files = inside(&made.file);
+    assert!(files.iter().any(|f| f.ends_with("/tax.pdf")), "{files:?}");
+    files.iter().any(|f| f.ends_with(".zip"))
+}
+
+#[test]
+fn a_backup_never_holds_earlier_backups() {
+    // The folder with the backups is backed up itself, or one around it.
+    assert!(!holds_the_first("anna/Documents", "anna/Documents"));
+    assert!(!holds_the_first("anna/Documents", "anna/Documents/Backups"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_hide_that_backups_lie_inside() {
+    assert!(!holds_the_first("anna/Documents", "link/Backups"));
+    assert!(!holds_the_first("link", "anna/Documents/Backups"));
+}
+
 #[test]
 fn a_stopped_backup_leaves_nothing_behind() {
     let tmp = tempfile::tempdir().unwrap();
@@ -252,7 +282,7 @@ fn nothing_is_brought_back_through_a_link_to_a_wrong_place() {
         folder: "projects/folders/x".to_owned(),
         place: Origin::BelowHome(parts.iter().map(|p| (*p).to_owned()).collect()),
     };
-    let place = |parts: &[&str]| project_place(&part(parts), &dirs);
+    let place = |parts: &[&str]| project_place(&part(parts), &dirs, &[]);
     fs::create_dir(home.join("Disk")).unwrap();
     symlink(home.join("Disk"), home.join("Music")).unwrap();
     symlink(home.join(".config"), home.join("Look")).unwrap();
@@ -420,7 +450,7 @@ fn a_project_never_goes_into_a_folder_of_programs() {
     let tmp = tempfile::tempdir().unwrap();
     let dirs = home(tmp.path());
     let home = dirs.home.clone().unwrap();
-    let place = |origin: Origin| {
+    let with = |origin: Origin, names: &[OsString]| {
         let part = Part {
             app: None,
             kind: Kind::Project,
@@ -428,8 +458,9 @@ fn a_project_never_goes_into_a_folder_of_programs() {
             folder: "projects/folders/x".to_owned(),
             place: origin,
         };
-        project_place(&part, &dirs).unwrap()
+        project_place(&part, &dirs, names).unwrap()
     };
+    let place = |origin: Origin| with(origin, &[]);
     let below = |parts: &[&str]| Origin::BelowHome(parts.iter().map(|p| (*p).to_owned()).collect());
     assert_eq!(place(below(&["Music", "x"])), home.join("Music/x"));
     let restored = home.join("Restored/x");
@@ -442,12 +473,21 @@ fn a_project_never_goes_into_a_folder_of_programs() {
         below(&["AppData.", "Roaming"]),
         below(&["APPDAT~1", "Roaming"]),
         below(&["a/../../b"]),
+        below(&["bin"]),
+        below(&["Documents", "PowerShell"]),
+        below(&["OneDrive", "Documents", "WindowsPowerShell", "x"]),
         Origin::Path(home.join(".config/autostart")),
         Origin::Path("relative".into()),
         Origin::Path(tmp.path().join("ANNA").join("x")),
         Origin::Path(tmp.path().join("no drive/x")),
     ] {
         assert_eq!(place(bad.clone()), restored, "{bad:?}");
+    }
+    // The folder itself is fine, but not what would come into it.
+    let documents = || below(&["Documents"]);
+    assert_eq!(with(documents(), &["a".into()]), home.join("Documents"));
+    for bad in ["PowerShell", "windowspowershell", "PowerShell."] {
+        assert_eq!(with(documents(), &[bad.into()]), restored, "{bad}");
     }
 }
 
