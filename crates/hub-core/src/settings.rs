@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -440,7 +440,11 @@ impl Store {
         }
         // Written beside the file and then renamed, so a crash never leaves half a file.
         let new = self.file.with_extension("new");
-        std::fs::write(&new, text)?;
+        let mut file = File::create(&new)?;
+        file.write_all(text.as_bytes())?;
+        // Else a power cut could leave the new name with nothing in it.
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&new, &self.file)
     }
 }

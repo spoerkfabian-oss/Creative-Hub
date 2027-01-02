@@ -4,6 +4,7 @@
 //! the exchange itself only renames files on one drive. Every replaced file is kept until
 //! the exchange is complete; [`recover`] puts them back if the hub was stopped midway.
 
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -85,7 +86,10 @@ fn exchange(new: &Path, dir: &Path, stage: &Path, program: &Path) -> io::Result<
         refuse_links(dir, file)?;
         let to = staged.join(file);
         make_parent(&to)?;
-        std::fs::copy(new.join(file), to)?;
+        std::fs::copy(new.join(file), &to)?;
+        // The old files go as soon as the new ones are in place: a power cut must not leave them
+        // empty.
+        File::options().write(true).open(&to)?.sync_all()?;
         match dir.join(file).symlink_metadata() {
             Ok(meta) if meta.is_dir() => {
                 return Err(io::Error::other(format!("{} is a folder", file.display())))
