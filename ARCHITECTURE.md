@@ -4,6 +4,7 @@
 
 ```
 crates/
+├─ suite-signing/  # signed releases: the signed text, keys, the check; no window, no network
 ├─ hub-core/   # data and rules, no window, no network
 │  ├─ catalog.rs   # the apps: repo, programs, install folders, release files, installer kind
 │  ├─ release.rs   # GitHub release JSON, tags (build-<n>, v<semver>[-build.<n>]), checksums
