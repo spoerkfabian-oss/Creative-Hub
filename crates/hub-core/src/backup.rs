@@ -1072,7 +1072,12 @@ pub fn restore(
     for name in zip.file_names() {
         let name = name.map_err(zip_error)?;
         let below = name.strip_prefix(&start).unwrap_or_default();
-        let first = OsString::from(below.split('/').next().unwrap_or_default());
+        let first = below.split('/').next().unwrap_or_default();
+        // There it leads into a folder that may be one of programs. No backup of the hub has it.
+        if cfg!(windows) && first.contains('\\') {
+            return Err(BackupError::Damaged);
+        }
+        let first = OsString::from(first);
         if !first.is_empty() && !names.contains(&first) {
             names.push(first);
         }
@@ -1191,6 +1196,8 @@ fn project_place(part: &Part, dirs: &UserDirs, names: &[OsString]) -> Result<Pat
     let restored = || home.join("Restored").join(name.unwrap_or("Project"));
     let script = |n: &OsString| {
         let name = n.to_string_lossy().to_lowercase();
+        // Windows also knows a folder as "name::$INDEX_ALLOCATION".
+        let name = name.split(':').next().unwrap_or_default();
         POWERSHELL.contains(&name.trim_end_matches(['.', ' ']))
     };
     let place = place.filter(|p| leads_to_plain(p, home) && !names.iter().any(script));
