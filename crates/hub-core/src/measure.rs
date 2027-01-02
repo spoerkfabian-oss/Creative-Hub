@@ -2,6 +2,7 @@
 //! other apps run. Its side is described in `docs/MEASUREMENTS.md` of its repository.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::backup::UserDirs;
 use crate::catalog::{app, AppId, Platform};
@@ -58,18 +59,27 @@ pub fn summary(dirs: &UserDirs) -> Option<PathBuf> {
     Some(folder(dirs)?.join("summary.md"))
 }
 
+/// Held while `collect.off` is read and changed: a job and the user's click may come together.
+static OFF: Mutex<()> = Mutex::new(());
+
+/// Waits until nobody else changes `collect.off`.
+fn alone() -> MutexGuard<'static, ()> {
+    OFF.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Notes whether the user wants to be measured: while the file `collect.off` is there, neither
 /// Timesaver's window nor `--collect` measures (from the build after 22 on).
 pub fn allow(dirs: &UserDirs, on: bool) -> std::io::Result<()> {
+    let _alone = alone();
     let Some(off) = off_file(dirs) else {
         return Ok(());
     };
-    if !on {
-        return write(&off, "");
-    }
-    if for_a_moment(&off) {
-        // The job that forbade it allows it again.
-        return Ok(());
+    // While a job forbids it for a moment, only what comes afterwards changes.
+    match (paused(&off), on) {
+        (Some(_), true) => return write(&off, FOR_A_MOMENT),
+        (Some(_), false) => return write(&off, THEN_OFF),
+        (None, false) => return write(&off, ""),
+        (None, true) => {}
     }
     match std::fs::remove_file(off) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -93,9 +103,17 @@ fn write(file: &Path, text: &str) -> std::io::Result<()> {
 /// What is in the file while the hub forbids the measuring only for a moment.
 const FOR_A_MOMENT: &str = "Creative Hub is replacing Timesaver";
 
-/// Whether the file `off` comes from a [`pause`].
-fn for_a_moment(off: &Path) -> bool {
-    std::fs::read_to_string(off).is_ok_and(|text| text == FOR_A_MOMENT)
+/// The same once the user has switched the measuring off meanwhile.
+const THEN_OFF: &str = "Creative Hub is replacing Timesaver; off afterwards too";
+
+/// Whether the user wants the measuring after the [`pause`] that the file `off` comes from
+/// (`None` = it comes from no pause).
+fn paused(off: &Path) -> Option<bool> {
+    match std::fs::read_to_string(off).ok()?.as_str() {
+        FOR_A_MOMENT => Some(true),
+        THEN_OFF => Some(false),
+        _ => None,
+    }
 }
 
 /// Nothing starts the measuring until this is dropped. Needed while Timesaver's files are
@@ -107,6 +125,7 @@ pub struct Paused(UserDirs);
 /// Forbids the measuring for a moment. A file that is there already stays as it is, also
 /// afterwards: then the user does not want it.
 pub fn pause(dirs: &UserDirs) -> Paused {
+    let _alone = alone();
     if let Some(off) = off_file(dirs).filter(|off| !off.exists()) {
         // Without it an app that opens at the wrong moment can only make the update fail.
         if write(&off, FOR_A_MOMENT).is_err() {
@@ -125,9 +144,15 @@ impl Drop for Paused {
 
 /// Allows the measuring again if only a [`pause`] forbade it, also one of a hub that was killed.
 pub fn end_pause(dirs: &UserDirs) {
-    if let Some(off) = off_file(dirs).filter(|off| for_a_moment(off)) {
-        let _ = std::fs::remove_file(off);
-    }
+    let _alone = alone();
+    let Some(off) = off_file(dirs) else {
+        return;
+    };
+    let _ = match paused(&off) {
+        Some(true) => std::fs::remove_file(off),
+        Some(false) => write(&off, ""),
+        None => Ok(()),
+    };
 }
 
 #[cfg(test)]
@@ -192,9 +217,13 @@ mod tests {
         allow(&dirs, true).unwrap();
         assert!(off.exists(), "switching it on does not end the pause");
         allow(&dirs, false).unwrap();
+        allow(&dirs, true).unwrap();
+        assert!(off.exists(), "nor does switching it off and on again");
+        allow(&dirs, false).unwrap();
         drop(paused);
         assert!(off.exists());
         allow(&dirs, true).unwrap();
+        assert!(!off.exists());
 
         // The hub was killed.
         std::mem::forget(pause(&dirs));

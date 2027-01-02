@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{Platform, SetupKind};
+use crate::catalog::SetupKind;
 use crate::install::PackageSystem;
 
 /// Exit code of a command as administrator that did not start, mostly because the user declined
@@ -12,18 +12,7 @@ const DECLINED: i32 = -1;
 
 /// The name Windows knows the hub by: the `identifier` of its setup, which the Start menu entry
 /// carries. Without that entry (a portable copy) Windows shows no messages of the hub.
-const WINDOWS_ID: &str = "io.github.spoerkfabian-oss.creative-hub";
-
-/// Shows a message on the Windows desktop. Its texts come in through the environment.
-const TOAST: &str = "\
-$ErrorActionPreference = 'Stop'; \
-$m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; \
-$t = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]; \
-$x = $m::GetTemplateContent('ToastText02'); \
-$n = $x.GetElementsByTagName('text'); \
-[void]$n.Item(0).AppendChild($x.CreateTextNode($env:HUB_TITLE)); \
-[void]$n.Item(1).AppendChild($x.CreateTextNode($env:HUB_TEXT)); \
-$m::CreateToastNotifier($env:HUB_ID).Show($t::new($x))";
+pub const WINDOWS_ID: &str = "io.github.spoerkfabian-oss.creative-hub";
 
 /// A program to run, with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,56 +69,23 @@ pub fn setup(kind: SetupKind, file: &Path, dir: Option<&Path>) -> CommandLine {
     }
 }
 
-/// Windows' own PowerShell, which runs `script`.
-fn powershell(system_root: &Path, script: &str, env: Vec<(&'static str, OsString)>) -> CommandLine {
+/// Shows a message on a Linux desktop. `text` must not hold `<` or `&`: some desktops read them as
+/// formatting.
+pub fn desktop_message(title: &str, text: &str) -> CommandLine {
     CommandLine {
-        program: system_root
-            .join("System32")
-            .join("WindowsPowerShell")
-            .join("v1.0")
-            .join("powershell.exe"),
-        args: ["-NoProfile", "-NonInteractive", "-Command", script]
-            .map(OsString::from)
-            .to_vec(),
+        program: "/usr/bin/notify-send".into(),
+        args: [
+            "--app-name=Creative Hub",
+            "--icon=creative-hub",
+            "--",
+            title,
+            text,
+        ]
+        .map(OsString::from)
+        .to_vec(),
         raw_arg: None,
-        env,
+        env: Vec::new(),
         administrator: false,
-    }
-}
-
-/// Shows a message on the desktop. `text` must not hold `<` or `&`: some Linux desktops read
-/// them as formatting.
-pub fn desktop_message(
-    platform: Platform,
-    title: &str,
-    text: &str,
-    system_root: &Path,
-) -> CommandLine {
-    match platform {
-        Platform::Windows => powershell(
-            system_root,
-            TOAST,
-            vec![
-                ("HUB_ID", WINDOWS_ID.into()),
-                ("HUB_TITLE", title.into()),
-                ("HUB_TEXT", text.into()),
-            ],
-        ),
-        Platform::Linux => CommandLine {
-            program: "/usr/bin/notify-send".into(),
-            args: [
-                "--app-name=Creative Hub",
-                "--icon=creative-hub",
-                "--",
-                title,
-                text,
-            ]
-            .map(OsString::from)
-            .to_vec(),
-            raw_arg: None,
-            env: Vec::new(),
-            administrator: false,
-        },
     }
 }
 
@@ -342,13 +298,8 @@ mod tests {
 
     #[test]
     fn desktop_messages() {
-        let root = Path::new("W");
-        let run = desktop_message(Platform::Linux, "-New", "it's out", root);
+        let run = desktop_message("-New", "it's out");
         assert_eq!(run.args[2..], ["--", "-New", "it's out"]);
-        let run = desktop_message(Platform::Windows, "New", "it's out", root);
-        assert!(run.args.iter().all(|a| a != "it's out"));
-        assert!(run.env.contains(&("HUB_TEXT", "it's out".into())));
-        assert!(!TOAST.contains('"'));
         // Windows shows the message only under the name the setup gave the hub.
         let setup = include_str!("../../hub-app/Cargo.toml");
         assert!(setup.contains(&format!("identifier = \"{WINDOWS_ID}\"")));

@@ -9,10 +9,16 @@ use std::time::Duration;
 
 use hub_core::backup::UserDirs;
 use hub_core::catalog::{AppInfo, Platform};
-use hub_core::command::{desktop_message, linux_autostart, windows_autostart, CommandLine};
+#[cfg(not(windows))]
+use hub_core::command::desktop_message;
+#[cfg(windows)]
+use hub_core::command::WINDOWS_ID;
+use hub_core::command::{linux_autostart, windows_autostart, CommandLine};
 use hub_core::measure::{stop, START};
 use hub_core::release::Release;
 use hub_core::running::Process;
+#[cfg(windows)]
+use tauri_winrt_notification::Toast;
 
 use crate::background::ARG;
 use crate::computer::Computer;
@@ -115,7 +121,7 @@ impl System for RealSystem {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // No console window for PowerShell.
+            // No console window for `reg` and the like.
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             run.creation_flags(CREATE_NO_WINDOW);
             if let Some(arg) = &command.raw_arg {
@@ -324,9 +330,11 @@ impl Installer for RealSystem {
     }
 
     fn tell(&self, title: &str, text: &str) {
-        let command = desktop_message(Platform::current(), title, text, &system_root());
-        // Without it the user sees the news when they open the window.
-        let _ = self.run(&command);
+        // Without the message the user sees the news when they open the window.
+        #[cfg(windows)]
+        let _ = Toast::new(WINDOWS_ID).title(title).text1(text).show();
+        #[cfg(not(windows))]
+        let _ = self.run(&desktop_message(title, text));
     }
 }
 
