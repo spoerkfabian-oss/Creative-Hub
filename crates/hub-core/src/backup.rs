@@ -1069,6 +1069,8 @@ pub fn restore(
     let mut zip = open_zip(file)?;
     let start = format!("{}/", part.folder);
     let mut names: Vec<OsString> = Vec::new();
+    // A folder with sounds can hold very many.
+    let mut known = HashSet::new();
     for name in zip.file_names() {
         let name = name.map_err(zip_error)?;
         let below = name.strip_prefix(&start).unwrap_or_default();
@@ -1077,9 +1079,8 @@ pub fn restore(
         if cfg!(windows) && first.contains('\\') {
             return Err(BackupError::Damaged);
         }
-        let first = OsString::from(first);
-        if !first.is_empty() && !names.contains(&first) {
-            names.push(first);
+        if !first.is_empty() && known.insert(first.to_owned()) {
+            names.push(first.into());
         }
     }
     let (target, aside) = match part.kind {
