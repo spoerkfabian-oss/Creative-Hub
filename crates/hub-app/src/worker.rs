@@ -18,7 +18,7 @@ use hub_core::source::{FetchError, ReleaseSource};
 use trace_client::zone;
 
 use crate::activity;
-use crate::computer::Computer;
+use crate::computer::{Computer, AT_WORK};
 use crate::job::{Installer, JobError, Progress, Stage};
 use crate::projects_view::Projects;
 use crate::settings_view::{part_name, size_text, Backups, Space};
@@ -345,6 +345,14 @@ pub fn bring_back(
             progress.set(done, all);
             true
         };
+        // Two hubs would unpack into the same folder. Without a folder for downloads there is no
+        // lock, and no other hub that works.
+        let lock = computer.lock_work_dir();
+        if matches!(lock, Ok(None)) {
+            let text = format!("Not brought back: {AT_WORK}");
+            reply.send(Msg::BackupDone(text));
+            return;
+        }
         let (mut back, mut failed) = (Vec::new(), Vec::new());
         for part in &parts {
             let info = part.app.and_then(app_info);

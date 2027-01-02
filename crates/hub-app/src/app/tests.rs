@@ -1005,6 +1005,14 @@ fn everything_is_backed_up_and_brought_back() {
     std::fs::remove_file(&song).unwrap();
     app.execute(Action::ShowBackup(file));
     take_next(&mut app);
+    let other = std::fs::File::open(root.join("work/lock")).unwrap();
+    other.lock().unwrap();
+    app.execute(Action::BringBack(None));
+    finish(&mut app);
+    let notice = app.backup_result.clone().unwrap();
+    assert!(notice.starts_with("Not brought back: another"), "{notice}");
+    assert!(!song.exists());
+    other.unlock().unwrap();
     app.execute(Action::BringBack(None));
     assert_eq!(app.job_view().map(|j| j.stage), Some(Stage::Restoring));
     finish(&mut app);

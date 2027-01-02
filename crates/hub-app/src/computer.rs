@@ -22,6 +22,9 @@ use crate::settings_view::Space;
 /// updates itself.
 const BUILD: Option<&str> = option_env!("CREATIVE_HUB_BUILD");
 
+/// Shown when the folder for downloads is locked.
+pub const AT_WORK: &str = "another Creative Hub is at work; please wait";
+
 /// The running copy of the hub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnCopy {
@@ -53,6 +56,8 @@ pub struct Computer {
     /// The time, in seconds since 1970.
     pub now: fn() -> u64,
     work: Option<PathBuf>,
+    /// Held together with the lock on `work`: threads of this hub wait for each other.
+    working: Mutex<()>,
     store: Mutex<Store>,
 }
 
@@ -69,14 +74,17 @@ pub fn real_time() -> u64 {
 
 /// The lock on the folder for downloads.
 #[derive(Debug)]
-pub struct WorkLock(File);
+pub struct WorkLock<'a> {
+    file: File,
+    _own: MutexGuard<'a, ()>,
+}
 
-impl Drop for WorkLock {
+impl Drop for WorkLock<'_> {
     /// Closing the file alone is not enough: a program that is being started at that moment
     /// still has a copy of it and would keep the lock for an instant.
     fn drop(&mut self) {
         // If it fails, the lock ends when the last copy is closed.
-        let _ = self.0.unlock();
+        let _ = self.file.unlock();
     }
 }
 
@@ -90,6 +98,7 @@ impl Computer {
             env,
             hub: None,
             work,
+            working: Mutex::new(()),
             store: Mutex::new(Store::load(settings)),
         }
     }
@@ -183,15 +192,17 @@ impl Computer {
     }
 
     /// The private folder for downloads, locked for this hub: `Ok(None)` while another hub
-    /// installs something. The lock ends when it is dropped.
-    pub fn lock_work_dir(&self) -> Result<Option<(PathBuf, WorkLock)>, PackageError> {
+    /// installs something. Waits for other threads of this hub. The lock ends when it is dropped.
+    pub fn lock_work_dir(&self) -> Result<Option<(PathBuf, WorkLock<'_>)>, PackageError> {
+        let own = self.working.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = self
             .work
             .clone()
             .ok_or_else(|| PackageError::Io(std::io::Error::other("the home folder is unknown")))?;
         make_private_dir(&dir)?;
         let file = File::create(dir.join("lock"))?;
-        Ok(file.try_lock().is_ok().then(|| (dir, WorkLock(file))))
+        let free = file.try_lock().is_ok();
+        Ok(free.then(|| (dir, WorkLock { file, _own: own })))
     }
 
     /// The private file for what `app` writes when the hub starts it (`None` if there is no
@@ -223,7 +234,7 @@ impl Computer {
         };
         let folder = folder.ok_or_else(|| other("no folder is chosen"))?;
         let lock = self.lock_work_dir().map_err(|e| other(&e.to_string()))?;
-        let _lock = lock.ok_or_else(|| other("another Creative Hub is at work; please wait"))?;
+        let _lock = lock.ok_or_else(|| other(AT_WORK))?;
         let hub = self.hub.as_ref().map(|h| h.build);
         let watch = |done, all| {
             progress.set(done, all);

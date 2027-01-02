@@ -632,7 +632,9 @@ fn a_renamed_hub_is_left_alone() {
 #[test]
 fn one_hub_installs_at_a_time() {
     let bench = Bench::new();
-    let _other = bench.computer.lock_work_dir().unwrap().unwrap();
+    drop(bench.computer.lock_work_dir().unwrap().unwrap());
+    let other = std::fs::File::open(bench.tmp.path().join("work/lock")).unwrap();
+    other.lock().unwrap();
     let error = bench
         .install(&Fake::default(), &release(b"setup"))
         .unwrap_err();
